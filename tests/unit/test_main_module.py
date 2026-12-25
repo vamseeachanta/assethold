@@ -32,3 +32,17 @@ def test_console_script_target_resolves_to_the_module_entrypoint():
     from assethold import __main__ as main_module
 
     assert target is main_module.main
+
+
+def test_python_m_entrypoint_sets_up_logging_before_the_engine(monkeypatch):
+    """#14: ``python -m assethold`` configures loguru before it runs the workflow."""
+    from assethold import __main__ as main_module
+
+    monkeypatch.setattr(sys, "argv", ["python -m assethold", "input.yml"])
+    calls = []
+    monkeypatch.setattr(main_module, "setup_logging", lambda: calls.append("setup_logging"))
+    monkeypatch.setattr(main_module, "engine", lambda inputfile: calls.append(("engine", inputfile)))
+
+    main_module.main()
+
+    assert calls == ["setup_logging", ("engine", "input.yml")]
