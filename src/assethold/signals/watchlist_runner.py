@@ -61,9 +61,10 @@ def insider_flags_provider(
 
     def provider(ticker: str) -> list[dict]:
         df = tracker.transactions_to_dataframe(transactions_source(ticker))
-        return tracker.analyze(
+        flags: list[dict] = tracker.analyze(
             df, std_threshold=std_threshold, cluster_threshold=cluster_threshold
         )["flags"]
+        return flags
 
     return provider
 
