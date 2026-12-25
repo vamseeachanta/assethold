@@ -676,7 +676,8 @@ class MultiFamily:
         for proj_num in range(0, len(config['projects'])):
             project = config['projects'][proj_num]
             if project['entry']['Purchase_Price'] is None:
-                project['Purchase_Price'] = project['NOI']['Amount'][
+                # Direct capitalisation: value = entry NOI / cap rate.
+                project['entry']['Purchase_Price'] = project['NOI']['amount'][
                     0] / project['entry']['Cap_Rate'] * 100
 
         return config
