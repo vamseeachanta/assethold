@@ -20,8 +20,8 @@ FIXTURE = Path(__file__).parent / "fixtures" / "synthetic_inputs.yml"
 
 
 def test_fisher_real_rate():
-    # (1.05 / 1.03) - 1 = 0.019417...
-    assert anchors.fisher_real_rate(0.05, 0.03) == pytest.approx(0.0194175, rel=1e-6)
+    # (1.05 / 1.03) - 1 = 0.0194175 (to 7 places)
+    assert anchors.fisher_real_rate(0.05, 0.03) == pytest.approx(0.0194175, abs=5e-8)
 
 
 def test_equity_anchor_cape():
@@ -151,7 +151,7 @@ def test_fixture_cash_higher_inflation_value():
 
 
 def test_scenario_override_of_unknown_input_rejected(tmp_path):
-    bad = FIXTURE.read_text().replace("cape_long_run_mean: 18.0", "cape_long_run_mean: 18.0\n        not_an_input: 1.0", 1)
+    bad = FIXTURE.read_text().replace("cape_long_run_mean: 18.0", "cape_long_run_mean: 18.0\n      not_an_input: 1.0", 1)
     p = tmp_path / "bad.yml"
     p.write_text(bad)
     with pytest.raises(ValueError, match="not_an_input"):
