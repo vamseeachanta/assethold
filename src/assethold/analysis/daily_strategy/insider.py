@@ -90,6 +90,10 @@ class InsiderFetcher:
 
         return self._summarise(ticker, raw)
 
+    def get_transactions(self, ticker: str) -> Optional[pd.DataFrame]:
+        """Raw insider transactions for ``ticker`` (cache first), or None."""
+        return self._get_transactions(ticker.upper().strip())
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------

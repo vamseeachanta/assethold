@@ -329,6 +329,8 @@ def test_arg_parser_help_lists_all_flags():
     assert "--lookback-days" in help_text
     assert "--render-charts" in help_text
     assert "--charts-dir" in help_text
+    assert "--insider-tracking" in help_text
+    assert "--no-insider-tracking" in help_text
 
 
 def test_cli_render_charts_without_dir_exits_2(
@@ -546,3 +548,79 @@ def test_default_construction_does_not_import_pandas_market_calendars(tmp_path):
         f"expected 'False' (lazy-import preserved), got: {result.stdout!r} "
         f"(stderr: {result.stderr!r})"
     )
+
+
+# ---------------------------------------------------------------------------
+# Insider tracking CLI precedence and summary (#43)
+# ---------------------------------------------------------------------------
+
+
+def _run_main_capturing(watchlist_yaml, monkeypatch, argv, config_value=None):
+    if config_value is not None:
+        watchlist_yaml.write_text(
+            watchlist_yaml.read_text()
+            + f"\n  insider_tracking: {str(config_value).lower()}\n"
+        )
+
+    def fake_watchlist_init(self, config_path=None):
+        self.config_path = watchlist_yaml
+        self._data = None
+
+    monkeypatch.setattr(Watchlist, "__init__", fake_watchlist_init)
+    captured = {}
+
+    class StubRunner:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def run(self):
+            return {}
+
+    monkeypatch.setattr(
+        "assethold.signals.watchlist_runner.WatchlistRunner", StubRunner
+    )
+    rc = main(argv)
+    assert rc == 0
+    return captured
+
+
+def test_cli_insider_tracking_default_off(watchlist_yaml, monkeypatch):
+    captured = _run_main_capturing(watchlist_yaml, monkeypatch, [])
+    assert captured["insider_flags_provider"] is None
+
+
+def test_cli_insider_tracking_falls_back_to_config(watchlist_yaml, monkeypatch):
+    captured = _run_main_capturing(watchlist_yaml, monkeypatch, [], config_value=True)
+    assert callable(captured["insider_flags_provider"])
+
+
+def test_cli_insider_tracking_overrides_config_false(watchlist_yaml, monkeypatch):
+    captured = _run_main_capturing(
+        watchlist_yaml, monkeypatch, ["--insider-tracking"], config_value=False
+    )
+    assert callable(captured["insider_flags_provider"])
+
+
+def test_cli_no_insider_tracking_overrides_config_true(watchlist_yaml, monkeypatch):
+    captured = _run_main_capturing(
+        watchlist_yaml, monkeypatch, ["--no-insider-tracking"], config_value=True
+    )
+    assert captured["insider_flags_provider"] is None
+
+
+def test_summary_prints_max_severity(capsys):
+    from datetime import datetime
+
+    from assethold.signals.alert_engine import AlertEvent, Severity
+    from assethold.signals.watchlist_runner import _print_summary
+
+    ts = datetime(2026, 4, 17)
+    _print_summary({
+        "AAA": [
+            AlertEvent("AAA", "volume_spike", Severity.WARNING, "m", ts),
+            AlertEvent("AAA", "unusual_insider_activity", Severity.CRITICAL, "m", ts),
+        ],
+        "BBB": [],
+    })
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["AAA: 2 alert(s) [max: CRITICAL]", "BBB: 0 alert(s) [max: -]"]
