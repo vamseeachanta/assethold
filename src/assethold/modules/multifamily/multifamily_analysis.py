@@ -825,6 +825,8 @@ class MultiFamilyCharts:
                 proj['cash_flow']['leveraged_cash_flow'])
 
         self.plot_years = list(range(1, max(self.hold_years) + 1))
+        # Cash-flow series run from year 0 (purchase) to the hold year.
+        self.cash_flow_years = list(range(0, max(self.hold_years) + 1))
 
     def get_all_charts(self, output_folder):
         self.get_irr_chart(output_folder)
@@ -901,7 +903,7 @@ class MultiFamilyCharts:
             data = []
             layout = {
                 'xaxis': {
-                    'title': 'Project'
+                    'title': 'Project Year #'
                 },
                 'yaxis': {
                     'title': 'Cash Flow (USD)'
@@ -911,19 +913,19 @@ class MultiFamilyCharts:
 
             data.append(
                 go.Bar(name='unleveraged_cash_flow',
-                       x=self.plot_years,
+                       x=self.cash_flow_years,
                        y=self.unleveraged_cash_flow[proj_num]))
             data.append(
                 go.Bar(name='principle_payment',
-                       x=self.plot_years,
+                       x=self.cash_flow_years,
                        y=self.principle_payment[proj_num]))
             data.append(
                 go.Bar(name='interest_payment',
-                       x=self.plot_years,
+                       x=self.cash_flow_years,
                        y=self.interest_payment[proj_num]))
             data.append(
                 go.Bar(name='leveraged_cash_flow',
-                       x=self.plot_years,
+                       x=self.cash_flow_years,
                        y=self.leveraged_cash_flow[proj_num]))
 
             self.fig_cash_flow = go.Figure(data=data, layout=layout)

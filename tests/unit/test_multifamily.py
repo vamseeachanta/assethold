@@ -2,6 +2,7 @@
 # ABOUTME: Covers income/expense/NOI math, loan metrics, partnership waterfall, and end-to-end YAML run.
 
 import copy
+from pathlib import Path
 
 import numpy_financial as npf
 import pytest
@@ -551,3 +552,70 @@ class TestMultiFamilyChartsData:
         assert len(charts.Name) == 2
         assert charts.Name[1] == "clone"
         assert len(charts.irr) == 2
+
+
+# ---------------------------------------------------------------------------
+# MultiFamilyCharts output (issue #32). tests/conftest.py replaces plotly with
+# a MagicMock for the whole suite, so these tests give the module a small
+# recording stand-in for plotly.graph_objects and check what it is handed.
+# ---------------------------------------------------------------------------
+
+class _Bar:
+    def __init__(self, name, x, y):
+        self.name, self.x, self.y = name, list(x), list(y)
+
+
+class _Figure:
+    def __init__(self, data, layout):
+        self.data, self.layout = list(data), dict(layout)
+
+    def update_layout(self, **kwargs):
+        self.layout.update(kwargs)
+
+    def write_html(self, path):
+        Path(path).write_text("<html></html>", encoding="utf-8")
+
+
+class _GraphObjects:
+    Bar = _Bar
+    Figure = _Figure
+
+
+class TestMultiFamilyChartsOutput:
+    @pytest.fixture
+    def charts(self, computed_config, tmp_path, monkeypatch):
+        from assethold.modules.multifamily import multifamily_analysis
+
+        monkeypatch.setattr(multifamily_analysis, "go", _GraphObjects)
+        charts = MultiFamilyCharts()
+        charts.get_common_chart_data(outputs=[computed_config])
+        charts.get_all_charts(str(tmp_path))
+        return charts
+
+    def test_all_charts_written_as_html(self, charts, tmp_path):
+        name = charts.Name[0]
+        for suffix in ("irr", "equity_multiple", "cash_flow", "cash_flow_return"):
+            assert (tmp_path / f"{name}{suffix}.html").is_file()
+
+    def test_cash_flow_bars_start_at_year_zero(self, charts, computed_config):
+        # Cash-flow series hold year 0 (purchase) to the hold year: one bar per year.
+        hold = computed_config["projects"][0]["hold_years"]
+        cash_flow = computed_config["projects"][0]["cash_flow"]
+        for trace in charts.fig_cash_flow.data:
+            assert trace.x == list(range(0, hold + 1)), trace.name
+            assert len(trace.x) == len(trace.y), trace.name
+        leveraged = next(t for t in charts.fig_cash_flow.data if t.name == "leveraged_cash_flow")
+        assert leveraged.y[0] == cash_flow["leveraged_cash_flow"][0] < 0
+        assert leveraged.y[-1] == cash_flow["leveraged_cash_flow"][-1]
+        assert charts.fig_cash_flow.layout["xaxis"]["title"] == "Project Year #"
+
+    def test_cash_flow_return_bars_start_at_year_one(self, charts, computed_config):
+        hold = computed_config["projects"][0]["hold_years"]
+        (trace,) = charts.fig_cash_flow_return.data
+        assert trace.x == list(range(1, hold + 1))
+        assert len(trace.x) == len(trace.y)
+
+    def test_irr_and_equity_multiple_bars_carry_the_metrics(self, charts, computed_config):
+        cash_flow = computed_config["projects"][0]["cash_flow"]
+        assert charts.fig_irr.data[0].y == [cash_flow["irr"]]
+        assert charts.fig_equity_multiple.data[0].y == [cash_flow["equity_multiple"]]
