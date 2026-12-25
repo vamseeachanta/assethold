@@ -1,0 +1,41 @@
+{
+  "asset_class": "us_residential_real_estate",
+  "columns": [
+    "date",
+    "nominal_index",
+    "real_index"
+  ],
+  "deflator": {
+    "series_id": "CPIAUCSL",
+    "source": "FRED (publisher BLS, CPI-U)",
+    "url": "https://fred.stlouisfed.org/series/CPIAUCSL"
+  },
+  "description": "US house prices, FHFA all-transactions index via FRED",
+  "first_date": "1975-12-31",
+  "frequency": "annual",
+  "income_included": false,
+  "income_note": "price index only; rents are not included because no rent-to-price source is chosen in docs/data_sources.md",
+  "last_date": "2024-12-31",
+  "method": "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation real_t = nominal_t * CPI_base / CPI_t, base = first date; annual: last price of the year, income summed, CPI annual mean; complete calendar years only, ending at the last year every input completes",
+  "rows": 50,
+  "series": [
+    {
+      "licence": "not established; check the FRED series page copyright note before publishing",
+      "retrieval_date": "2026-12-25",
+      "role": "price",
+      "series_id": "USSTHPI",
+      "source": "FRED (publisher FHFA)",
+      "url": "https://fred.stlouisfed.org/series/USSTHPI"
+    },
+    {
+      "licence": "not established; check the FRED series page copyright note before publishing",
+      "retrieval_date": "2026-12-25",
+      "role": "deflator",
+      "series_id": "CPIAUCSL",
+      "source": "FRED (publisher BLS, CPI-U)",
+      "url": "https://fred.stlouisfed.org/series/CPIAUCSL"
+    }
+  ],
+  "short_history": false,
+  "units": "real house price index, base 100 at the first year, money of the first year"
+}

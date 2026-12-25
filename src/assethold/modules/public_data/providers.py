@@ -45,9 +45,14 @@ _SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.^-]+$")
 _TTL_SERIES = 24 * 3600  # economic series update daily at most
 
 
+# FRED drops requests whose User-Agent is a bare token (no reply, read
+# timeout; observed 25 Dec 2026) and answers the "product/version (+url)" form.
+USER_AGENT = "assethold/0.1 (+https://github.com/vamseeachanta/assethold)"
+
+
 def urllib_fetch_text(url: str, timeout: float = 30.0) -> str:
     """Default fetcher: plain HTTPS GET, no credentials, no cookies."""
-    req = urllib.request.Request(url, headers={"User-Agent": "assethold-public-data"})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https URLs
         return resp.read().decode("utf-8")
 

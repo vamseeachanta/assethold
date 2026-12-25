@@ -58,13 +58,24 @@ def _check_series(s: pd.Series, name: str) -> pd.Series:
     return s
 
 
-def to_annual(s: pd.Series, how: str = "last") -> pd.Series:
+def to_annual(
+    s: pd.Series, how: str = "last", complete_only: bool = False
+) -> pd.Series:
     """Reduce a dated series to one value per calendar year, dated 31 December.
 
     ``how="last"`` keeps the last observation of the year (for price levels and
     indexes); ``how="mean"`` takes the annual average (for CPI averages).
+
+    With ``complete_only`` a year is kept only when it has as many
+    observations as the series' most common yearly count (4 for quarterly,
+    12 for monthly data). A year in progress is dropped rather than reported
+    as if its last observation were the year-end value.
     """
     s = _check_series(s, "series").dropna()
+    if complete_only and len(s):
+        counts = s.groupby(s.index.year).size()
+        full = int(counts.mode().max())
+        s = s[s.index.year.isin(counts[counts >= full].index)]
     groups = s.groupby(s.index.year)
     if how == "last":
         out = groups.last()
@@ -272,9 +283,19 @@ def build_asset_class(
     )
     cpi = provider.get_series(spec["deflator"]["series_id"], start, end)
     if annual:
-        price = to_annual(price, how="last")
-        income = None if income is None else to_annual(income, how="sum")
-        cpi = to_annual(cpi, how="mean")
+        price = to_annual(price, how="last", complete_only=True)
+        income = (
+            None
+            if income is None
+            else to_annual(income, how="sum", complete_only=True)
+        )
+        cpi = to_annual(cpi, how="mean", complete_only=True)
+        last = min(
+            s.index[-1] for s in (price, cpi, income) if s is not None and len(s)
+        )
+        price = price[price.index <= last]
+        cpi = cpi[cpi.index <= last]
+        income = None if income is None else income[income.index <= last]
     nominal = chain_total_return_index(price, income=income)
     real = deflate(nominal, cpi, base_date=str(nominal.index[0].date()))
     table = pd.DataFrame({"nominal_index": nominal, "real_index": real})
@@ -291,7 +312,9 @@ def build_asset_class(
             "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "
             "real_t = nominal_t * CPI_base / CPI_t, base = first date"
             + (
-                "; annual: last price of the year, income summed, CPI annual mean"
+                "; annual: last price of the year, income summed, CPI annual mean;"
+                " complete calendar years only, ending at the last year every"
+                " input completes"
                 if annual
                 else ""
             )
