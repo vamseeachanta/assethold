@@ -82,5 +82,6 @@ def test_help_lists_all_flags():
     )
     assert result.returncode == 0, f"--help returned {result.returncode}: {result.stderr}"
     combined = result.stdout
-    for flag in ("--intraday", "--no-intraday", "--lookback-days", "--render-charts", "--charts-dir"):
+    for flag in ("--intraday", "--no-intraday", "--lookback-days", "--render-charts", "--charts-dir",
+                 "--insider-tracking", "--no-insider-tracking"):
         assert flag in combined, f"--help missing {flag}: {combined}"

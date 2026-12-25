@@ -93,3 +93,6 @@ settings:
   # lookback_days controls the OHLCV history window per ticker (end = today).
   # Default 90 is enough for MA-50, RSI-14, and volume-spike baselines.
   lookback_days: 90
+  # #43: insider-transaction flags in the alerts (CRITICAL unusual_insider_activity).
+  # Off unless enabled; --insider-tracking / --no-insider-tracking override.
+  insider_tracking: false

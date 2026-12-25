@@ -121,6 +121,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--insider-tracking",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Feed insider-transaction flags into the alerts (CRITICAL "
+            "unusual_insider_activity). Overrides settings.insider_tracking; "
+            "--no-insider-tracking forces off even if the config enables it."
+        ),
+    )
+    parser.add_argument(
         "--lookback-days",
         type=int,
         default=None,
@@ -176,6 +186,18 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         return 2
 
+    if args.insider_tracking is not None:
+        insider_tracking = bool(args.insider_tracking)
+    else:
+        insider_tracking = bool(settings.get("insider_tracking", False))
+    insider_flags_provider = None
+    if insider_tracking:
+        from assethold.signals.insider_provider import make_insider_flags_provider
+
+        insider_flags_provider = make_insider_flags_provider(
+            cache_ttl_hours=int(settings.get("cache_ttl_hours", 24))
+        )
+
     runner = WatchlistRunner(
         watchlist=watchlist,
         market_hours_aware=market_hours_aware,
@@ -186,6 +208,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             else int(settings.get("lookback_days", 90))
         ),
         cache_ttl_hours=int(settings.get("cache_ttl_hours", 24)),
+        insider_flags_provider=insider_flags_provider,
         render_charts=args.render_charts,
         charts_output_dir=(
             Path(args.charts_dir) if args.charts_dir else None
@@ -198,7 +221,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 def _print_summary(results: dict[str, list[AlertEvent]]) -> None:
     for ticker, alerts in sorted(results.items()):
-        print(f"{ticker}: {len(alerts)} alert(s)")
+        worst = max((a.severity for a in alerts), default=None)
+        label = worst.name if worst is not None else "-"
+        print(f"{ticker}: {len(alerts)} alert(s) [max: {label}]")
 
 
 if __name__ == "__main__":

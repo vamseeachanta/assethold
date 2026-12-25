@@ -44,3 +44,7 @@ Smoke: `uv run pytest tests/unit/signals/test_watchlist_runner.py tests/integrat
 
 - Adapter shape: if `InsiderTracker.flag_unusual_activity(ticker, *, lookback_days=30)` has extra optional kwargs, the adapter can use `partial(tracker.flag_unusual_activity, lookback_days=30)`. Confirm during inspection.
 - Should `--insider-tracking` default to True or False? Body says "config opts in" → default False, explicit opt-in (preserves existing behavior for users who haven't updated config).
+
+## Superseded (25 Dec 2026)
+
+The provider shipped as `src/assethold/signals/insider_provider.py`. `flag_unusual_activity` takes a DataFrame, so a real adapter maps the yfinance insider schema to the tracker schema; step 2 above (passing the tracker method directly) does not apply. `settings.insider_tracking` defaults to `false`, not `true`.
