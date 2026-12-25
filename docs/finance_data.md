@@ -1,3 +1,7 @@
+# Finance data and library notes
+
+Free public sources that assethold reads, and how they were chosen, are in [data_sources.md](data_sources.md).
+
 https://www.youtube.com/watch?v=xfzGZB4HhEE Youtube course 
 
 Google api for stock and option data
@@ -25,7 +29,7 @@ This may need C++ compiler or installation?
 
 https://github.com/ranaroussi/yfinance
 
-12 Python libraries for free market data everyone should know:
+Python libraries for free market data everyone should know:
 
 yfinance
 
@@ -93,16 +97,9 @@ Real-time intraday and historical market data with 30+ years of history and 170,
 
 https://lnkd.in/gqfEa3Qh
 
-Tiingo
-
-End-of-day stock price data API that emphasizes redundancy, transparency, and completeness
-
-https://lnkd.in/gPib_ZMv
-
 Here's what we covered:
 
 IBApi
-Tiingo
 Tradier
 Alpaca
 Finnhub
