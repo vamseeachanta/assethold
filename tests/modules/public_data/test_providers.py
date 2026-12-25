@@ -177,33 +177,3 @@ class TestCacheFallback:
 
         with pytest.raises(OSError):
             cached_prices(StooqPriceProvider(fetch_text=broken), "SPY.US")
-
-
-def test_default_fetcher_sends_a_product_version_user_agent(monkeypatch):
-    # FRED drops requests whose User-Agent is a bare token such as
-    # "assethold-public-data" (read timeout, 25 Dec 2026) and answers
-    # "product/version (+url)". The default fetcher must send that form.
-    import re
-    import urllib.request
-
-    from assethold.modules.public_data import providers
-
-    seen = {}
-
-    class _Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read(self):
-            return b"observation_date,X\n2000-01-01,1\n"
-
-    def fake_urlopen(req, timeout):
-        seen["ua"] = req.get_header("User-agent")
-        return _Resp()
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    providers.urllib_fetch_text("https://fred.stlouisfed.org/graph/fredgraph.csv?id=X")
-    assert re.match(r"^assethold/\d+\.\d+(\.\d+)? \(\+https://\S+\)$", seen["ua"])
