@@ -4,6 +4,15 @@ Standing rules: the 10 rules in fleet-ops `harness/AGENTS.md`. This file adds on
 
 Purpose: Python tools for analysing long-term holdings: equity fundamentals, portfolio returns and risk, options, trading signals and real estate.
 
+## Objective
+
+Asset classes in real terms (true value, 10-year projections including the policy-normalised case, marginal steps for holders) from free public data, ending as Deckhand tools (issues #42 to #45).
+
+- Serves: More useful MCP tools; Private stays private
+- Measure: Asset tools live; data sources all free and public.
+- Ecosystem objective: watch real-world work, help with the Deckhand MCP, reach people, do the work, offer paid support, and improve every cycle.
+- Seamless rule: each repository states what it hands to the next layer and one measure. Work that moves neither this repository's measure nor an ecosystem objective's measure waits.
+
 ## Layout
 
 | Path | What it holds |
