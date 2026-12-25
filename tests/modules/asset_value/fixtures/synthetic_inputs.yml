@@ -1,0 +1,76 @@
+# SYNTHETIC: round numbers chosen to exercise the formulas. Not market data,
+# not an estimate of any market, and not investment advice (issue #44).
+synthetic: true
+horizon_years: 10
+source_note: "SYNTHETIC inputs (tests/modules/asset_value/fixtures/synthetic_inputs.yml); not market data"
+classes:
+  equities:
+    method: equity_cape
+    inputs:
+      cape: 30.0
+      cape_long_run_mean: 18.0
+      real_bond_yield: 0.02
+      dividend_yield: 0.015
+      real_earnings_growth: 0.015
+    citations: []
+  bonds:
+    method: bond_real_yield
+    inputs:
+      nominal_yield: 0.045
+      expected_inflation: 0.025
+      neutral_real_rate: 0.01
+      modified_duration: 8.0
+    citations: []
+  housing:
+    method: housing_rent
+    inputs:
+      rent_to_price: 0.04
+      rent_to_price_long_run_mean: 0.05
+      cost_ratio: 0.3
+      real_rent_growth: 0.005
+      price_to_income: 6.0
+      price_to_income_long_run_mean: 4.5
+    citations: []
+  gold:
+    method: real_price_reversion
+    inputs:
+      nominal_price: 300.0
+      cpi: 300.0
+      cpi_base: 100.0
+      real_price_long_run_mean: 60.0
+      carry_yield: 0.0
+      real_drift: 0.0
+    citations: []
+  commodities:
+    method: real_price_reversion
+    inputs:
+      nominal_price: 150.0
+      cpi: 300.0
+      cpi_base: 100.0
+      real_price_long_run_mean: 50.0
+      carry_yield: 0.0
+      real_drift: -0.005
+    citations: []
+  cash:
+    method: cash_tbill
+    inputs:
+      tbill_yield: 0.04
+      expected_inflation: 0.02
+      neutral_real_rate: 0.005
+    citations: []
+scenarios:
+  base:
+    basis: "inputs as given above"
+    overrides: {}
+  higher_inflation:
+    basis: "SYNTHETIC: inflation 3 points higher; nominal yields unchanged"
+    overrides:
+      bonds: {expected_inflation: 0.055}
+      cash: {expected_inflation: 0.05}
+      equities: {real_earnings_growth: 0.005}
+  policy_normalised:
+    basis: "SYNTHETIC: real yields at the neutral rate; housing support removed"
+    overrides:
+      bonds: {nominal_yield: 0.035}
+      cash: {tbill_yield: 0.025}
+      housing: {real_rent_growth: 0.0}
