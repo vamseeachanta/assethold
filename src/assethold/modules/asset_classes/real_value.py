@@ -1,0 +1,291 @@
+"""Real total-return indexes for asset classes, with a source sidecar (issue #43).
+
+Method
+------
+* Total-return chaining: ``r_t = (P_t + D_t) / P_{t-1} - 1`` and
+  ``I_t = I_{t-1} * (1 + r_t)``, where ``D_t`` is the income (dividends,
+  coupons, rents) paid during the period ending at ``t``. With no income
+  series the index is a price index, and the sidecar must say so.
+* Deflation: ``real_t = nominal_t * CPI_base / CPI_t``. The base is the last
+  date unless one is named. A date without a CPI value is an error, never an
+  interpolation.
+
+Each derived table is written as CSV plus a JSON sidecar that names every
+input series (source, URL, retrieval date, licence), the method and the units.
+Network access is not made here: series come from any object with a
+``get_series(series_id, start=None, end=None) -> pandas.Series`` method, such
+as the public-data providers of issue #42.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any, Mapping, Optional, Protocol, Tuple
+
+import pandas as pd
+
+
+class SeriesSource(Protocol):
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series: ...
+
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_FREQUENCIES = {"annual", "monthly", "quarterly", "daily"}
+REQUIRED_SIDECAR_KEYS = (
+    "asset_class",
+    "frequency",
+    "units",
+    "method",
+    "income_included",
+    "deflator",
+    "series",
+)
+REQUIRED_SERIES_KEYS = ("series_id", "source", "url", "retrieval_date", "licence")
+
+
+def _check_series(s: pd.Series, name: str) -> pd.Series:
+    if not isinstance(s, pd.Series):
+        raise TypeError(f"{name} must be a pandas Series")
+    s = s.sort_index().astype(float)
+    if not isinstance(s.index, pd.DatetimeIndex):
+        s.index = pd.to_datetime(s.index)
+    return s
+
+
+def to_annual(s: pd.Series, how: str = "last") -> pd.Series:
+    """Reduce a dated series to one value per calendar year, dated 31 December.
+
+    ``how="last"`` keeps the last observation of the year (for price levels and
+    indexes); ``how="mean"`` takes the annual average (for CPI averages).
+    """
+    s = _check_series(s, "series").dropna()
+    groups = s.groupby(s.index.year)
+    if how == "last":
+        out = groups.last()
+    elif how == "mean":
+        out = groups.mean()
+    elif how == "sum":
+        out = groups.sum()
+    else:
+        raise ValueError(f"how must be 'last', 'mean' or 'sum', not {how!r}")
+    out.index = pd.to_datetime([f"{y}-12-31" for y in out.index])
+    return out
+
+
+def deflate(
+    nominal: pd.Series, cpi: pd.Series, base_date: Optional[str] = None
+) -> pd.Series:
+    """Express ``nominal`` in money of ``base_date`` (default: its last date)."""
+    nominal = _check_series(nominal, "nominal")
+    cpi = _check_series(cpi, "cpi")
+    missing = nominal.index.difference(cpi.dropna().index)
+    if len(missing):
+        raise ValueError(
+            f"CPI has no value for {len(missing)} date(s) of the nominal series, "
+            f"first {missing[0].date()}"
+        )
+    cpi_on = cpi.reindex(nominal.index)
+    if (cpi_on <= 0).any():
+        raise ValueError("CPI values must be positive")
+    base = nominal.index[-1] if base_date is None else pd.Timestamp(base_date)
+    if base not in cpi.index or pd.isna(cpi.loc[base]):
+        raise ValueError(f"CPI has no value at the base date {base.date()}")
+    return nominal * float(cpi.loc[base]) / cpi_on
+
+
+def chain_returns(
+    returns: pd.Series, base: float = 100.0, base_date: Optional[str] = None
+) -> pd.Series:
+    """Chain period returns (fractions) into an index starting at ``base``.
+
+    The index gets one extra point, ``base`` at ``base_date``, which must be
+    earlier than the first return date.
+    """
+    returns = _check_series(returns, "returns")
+    if returns.isna().any():
+        raise ValueError("returns has missing values; a gap cannot be chained")
+    if (returns <= -1.0).any():
+        raise ValueError("a return at or below -100 % cannot be chained")
+    if base_date is None:
+        raise ValueError("base_date is required: the date of the starting value")
+    start = pd.Timestamp(base_date)
+    if start >= returns.index[0]:
+        raise ValueError("base_date must be earlier than the first return")
+    levels = base * (1.0 + returns).cumprod()
+    return pd.concat([pd.Series([base], index=[start]), levels])
+
+
+def chain_total_return_index(
+    price: pd.Series, income: Optional[pd.Series] = None, base: float = 100.0
+) -> pd.Series:
+    """Total-return index from a price level and the income paid in each period."""
+    price = _check_series(price, "price")
+    if price.isna().any():
+        raise ValueError("price has missing values; a gap cannot be chained")
+    if (price <= 0).any():
+        raise ValueError("price values must be positive")
+    if income is None:
+        inc = pd.Series(0.0, index=price.index)
+    else:
+        inc = _check_series(income, "income")
+        inc = inc.reindex(price.index)
+        if inc.iloc[1:].isna().any():
+            raise ValueError("income is missing for a price date after the first")
+        inc = inc.fillna(0.0)
+    gross = (price + inc) / price.shift(1)
+    gross.iloc[0] = 1.0
+    return base * gross.cumprod()
+
+
+def real_total_return_index(
+    price: pd.Series,
+    cpi: pd.Series,
+    income: Optional[pd.Series] = None,
+    base: float = 100.0,
+) -> pd.Series:
+    """Real total-return index, ``base`` at the first date, in first-date money."""
+    nominal = chain_total_return_index(price, income=income, base=base)
+    return deflate(nominal, cpi, base_date=str(nominal.index[0].date()))
+
+
+def _fail(msg: str) -> None:
+    raise ValueError(f"sidecar: {msg}")
+
+
+def _check_series_entry(entry: Any, where: str) -> None:
+    if not isinstance(entry, Mapping):
+        _fail(f"{where} must be a mapping")
+    for key in REQUIRED_SERIES_KEYS:
+        if not str(entry.get(key, "")).strip():
+            _fail(f"{where} is missing {key}")
+    if not str(entry["url"]).startswith("https://"):
+        _fail(f"{where} url must be an https:// URL")
+    if not _DATE_RE.match(str(entry["retrieval_date"])):
+        _fail(f"{where} retrieval_date must be YYYY-MM-DD")
+
+
+def validate_sidecar(sidecar: Mapping[str, Any]) -> None:
+    """Raise ``ValueError`` unless the sidecar traces every number to a source."""
+    if not isinstance(sidecar, Mapping):
+        _fail("must be a mapping")
+    for key in REQUIRED_SIDECAR_KEYS:
+        if key not in sidecar:
+            _fail(f"missing key {key}")
+    for key in ("asset_class", "units", "method"):
+        if not str(sidecar[key]).strip():
+            _fail(f"{key} is empty")
+    if sidecar["frequency"] not in _FREQUENCIES:
+        _fail(f"frequency must be one of {sorted(_FREQUENCIES)}")
+    if not isinstance(sidecar["income_included"], bool):
+        _fail("income_included must be true or false")
+    if not sidecar["income_included"] and not str(sidecar.get("income_note", "")).strip():
+        _fail("income_note must say why income is not included")
+    series = sidecar["series"]
+    if not isinstance(series, list) or not series:
+        _fail("series must be a non-empty list")
+    for i, entry in enumerate(series):
+        _check_series_entry(entry, f"series[{i}]")
+    deflator = sidecar["deflator"]
+    if not isinstance(deflator, Mapping) or not str(deflator.get("series_id", "")).strip():
+        _fail("deflator must name its series_id")
+
+
+def write_table(
+    table: pd.DataFrame, sidecar: Mapping[str, Any], out_dir: Path | str, name: str
+) -> Tuple[Path, Path]:
+    """Write ``<name>.csv`` and ``<name>.json``; nothing is written if invalid."""
+    validate_sidecar(sidecar)
+    if not re.match(r"^[a-z0-9_]+$", name):
+        raise ValueError("name must be lower-case letters, digits and underscores")
+    if table.empty:
+        raise ValueError("table is empty")
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    frame = table.copy()
+    frame.index = pd.DatetimeIndex(frame.index).strftime("%Y-%m-%d")
+    frame.index.name = "date"
+    if frame.isin([math.inf, -math.inf]).any().any():
+        raise ValueError("table holds an infinite value")
+    meta = dict(sidecar)
+    meta.update(
+        {
+            "rows": int(len(frame)),
+            "first_date": frame.index[0],
+            "last_date": frame.index[-1],
+            "columns": ["date", *map(str, frame.columns)],
+        }
+    )
+    csv_path = out / f"{name}.csv"
+    json_path = out / f"{name}.json"
+    frame.to_csv(csv_path)
+    json_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+    return csv_path, json_path
+
+
+def _entry(spec: Mapping[str, Any], role: str, retrieval_date: str, licence: str) -> dict:
+    return {
+        "role": role,
+        "series_id": spec["series_id"],
+        "source": spec["source"],
+        "url": spec["url"],
+        "retrieval_date": retrieval_date,
+        "licence": spec.get("licence", licence),
+    }
+
+
+def build_asset_class(
+    spec: Mapping[str, Any],
+    provider: SeriesSource,
+    retrieval_date: str,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    annual: bool = True,
+) -> Tuple[pd.DataFrame, dict]:
+    """Fetch the price, income and CPI series of one asset class and build its table.
+
+    ``spec`` keys: ``asset_class``, ``price`` and ``deflator`` (each with
+    ``series_id``, ``source``, ``url``), optional ``income`` (same keys, or
+    None with an ``income_note``), ``units``, ``licence`` and optional
+    ``short_history`` and ``description``.
+    """
+    licence = str(spec.get("licence", ""))
+    price = provider.get_series(spec["price"]["series_id"], start, end)
+    income_spec = spec.get("income")
+    income = (
+        provider.get_series(income_spec["series_id"], start, end) if income_spec else None
+    )
+    cpi = provider.get_series(spec["deflator"]["series_id"], start, end)
+    if annual:
+        price = to_annual(price, how="last")
+        income = None if income is None else to_annual(income, how="sum")
+        cpi = to_annual(cpi, how="mean")
+    nominal = chain_total_return_index(price, income=income)
+    real = deflate(nominal, cpi, base_date=str(nominal.index[0].date()))
+    table = pd.DataFrame({"nominal_index": nominal, "real_index": real})
+    series = [_entry(spec["price"], "price", retrieval_date, licence)]
+    if income_spec:
+        series.append(_entry(income_spec, "income", retrieval_date, licence))
+    series.append(_entry(spec["deflator"], "deflator", retrieval_date, licence))
+    sidecar = {
+        "asset_class": spec["asset_class"],
+        "description": spec.get("description", ""),
+        "frequency": "annual" if annual else "monthly",
+        "units": spec["units"],
+        "method": (
+            "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "
+            "real_t = nominal_t * CPI_base / CPI_t, base = first date"
+            + ("; annual: last price of the year, income summed, CPI annual mean" if annual else "")
+        ),
+        "income_included": bool(income_spec),
+        "income_note": spec.get("income_note", ""),
+        "deflator": {k: spec["deflator"][k] for k in ("series_id", "source", "url")},
+        "series": series,
+        "short_history": bool(spec.get("short_history", False)),
+    }
+    validate_sidecar(sidecar)
+    return table, sidecar

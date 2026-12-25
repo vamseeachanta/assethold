@@ -1,0 +1,24 @@
+# Inputs of the asset-class real-value tables (issue #43).
+# Rebuild: python scripts/data/build_asset_class_real_values.py
+# Series ids follow docs/data_sources.md (issue #42). Only asset classes whose
+# source is chosen there are listed; the others are not established yet.
+retrieval_note: >-
+  No table is committed yet: the network that wrote this file (25 Dec 2026)
+  refused fred.stlouisfed.org, so no value has been retrieved.
+asset_classes:
+  - asset_class: us_residential_real_estate
+    description: US house prices, FHFA all-transactions index via FRED
+    price:
+      series_id: USSTHPI
+      source: FRED (publisher FHFA)
+      url: https://fred.stlouisfed.org/series/USSTHPI
+    income: null
+    income_note: >-
+      price index only; rents are not included because no rent-to-price
+      source is chosen in docs/data_sources.md
+    deflator:
+      series_id: CPIAUCSL
+      source: FRED (publisher BLS, CPI-U)
+      url: https://fred.stlouisfed.org/series/CPIAUCSL
+    units: real house price index, base 100 at the first year, money of the first year
+    licence: not established; check the FRED series page copyright note before publishing

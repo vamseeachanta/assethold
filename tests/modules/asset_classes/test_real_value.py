@@ -1,0 +1,241 @@
+"""Tests for the asset-class real-value builder (issue #43).
+
+All inputs are synthetic fixtures. No value here is a market observation.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import pytest
+
+from assethold.modules.asset_classes import real_value as rv
+
+
+def _annual(values, start=2000):
+    idx = pd.to_datetime([f"{start + i}-12-31" for i in range(len(values))])
+    return pd.Series(values, index=idx, dtype=float)
+
+
+# --- CPI deflation -----------------------------------------------------------
+
+
+def test_deflate_rebases_to_last_cpi_by_default():
+    nominal = _annual([100.0, 110.0, 121.0])
+    cpi = _annual([200.0, 210.0, 220.0])
+    real = rv.deflate(nominal, cpi)
+    # real_t = nominal_t * CPI_base / CPI_t, base = last date (220)
+    assert real.iloc[0] == pytest.approx(100.0 * 220.0 / 200.0)
+    assert real.iloc[1] == pytest.approx(110.0 * 220.0 / 210.0)
+    assert real.iloc[2] == pytest.approx(121.0)
+
+
+def test_deflate_with_named_base_date():
+    nominal = _annual([100.0, 110.0])
+    cpi = _annual([200.0, 250.0])
+    real = rv.deflate(nominal, cpi, base_date="2000-12-31")
+    assert real.iloc[0] == pytest.approx(100.0)
+    assert real.iloc[1] == pytest.approx(110.0 * 200.0 / 250.0)
+
+
+def test_deflate_refuses_missing_cpi_date():
+    nominal = _annual([100.0, 110.0, 121.0])
+    cpi = _annual([200.0, 210.0])  # no CPI for 2002
+    with pytest.raises(ValueError, match="CPI"):
+        rv.deflate(nominal, cpi)
+
+
+def test_deflate_refuses_non_positive_cpi():
+    with pytest.raises(ValueError, match="positive"):
+        rv.deflate(_annual([1.0, 2.0]), _annual([100.0, 0.0]))
+
+
+def test_to_annual_last_and_mean():
+    idx = pd.to_datetime(["2000-06-30", "2000-12-31", "2001-06-30", "2001-12-31"])
+    s = pd.Series([1.0, 3.0, 5.0, 7.0], index=idx)
+    assert rv.to_annual(s, how="last").tolist() == [3.0, 7.0]
+    assert rv.to_annual(s, how="mean").tolist() == [2.0, 6.0]
+    assert rv.to_annual(s, how="sum").tolist() == [4.0, 12.0]
+    with pytest.raises(ValueError):
+        rv.to_annual(s, how="median")
+
+
+# --- Index chaining ----------------------------------------------------------
+
+
+def test_chain_price_only_index():
+    price = _annual([50.0, 55.0, 49.5])
+    idx = rv.chain_total_return_index(price, base=100.0)
+    assert idx.tolist() == pytest.approx([100.0, 110.0, 99.0])
+
+
+def test_chain_includes_income_paid_in_period():
+    price = _annual([100.0, 100.0, 105.0])
+    income = _annual([0.0, 5.0, 2.0])  # income paid during each year
+    idx = rv.chain_total_return_index(price, income=income, base=100.0)
+    # r_1 = (100 + 5)/100 - 1 = 5 %; r_2 = (105 + 2)/100 - 1 = 7 %
+    assert idx.tolist() == pytest.approx([100.0, 105.0, 105.0 * 1.07])
+
+
+def test_chain_from_returns():
+    returns = _annual([0.10, -0.05], start=2001)
+    idx = rv.chain_returns(returns, base=100.0, base_date="2000-12-31")
+    assert idx.index[0] == pd.Timestamp("2000-12-31")
+    assert idx.tolist() == pytest.approx([100.0, 110.0, 104.5])
+
+
+def test_chain_refuses_gap_in_price():
+    price = _annual([100.0, float("nan"), 120.0])
+    with pytest.raises(ValueError, match="missing"):
+        rv.chain_total_return_index(price)
+
+
+def test_chain_refuses_return_at_or_below_minus_one():
+    with pytest.raises(ValueError, match="-100"):
+        rv.chain_returns(_annual([0.1, -1.0]), base_date="1999-12-31")
+
+
+def test_real_total_return_index_combines_chain_and_deflation():
+    price = _annual([100.0, 100.0])
+    income = _annual([0.0, 10.0])
+    cpi = _annual([100.0, 110.0])
+    real = rv.real_total_return_index(price, cpi, income=income, base=100.0)
+    # nominal TR index 100 -> 110; CPI rose 10 %, so real is flat after
+    # rebasing to the first date of the index.
+    assert real.tolist() == pytest.approx([100.0, 100.0])
+
+
+# --- Sidecar schema ----------------------------------------------------------
+
+
+def _sidecar(**overrides):
+    d = {
+        "asset_class": "synthetic_equity",
+        "description": "SYNTHETIC fixture",
+        "frequency": "annual",
+        "units": "real total-return index, base 100 at 2000-12-31, CPI-U dollars of 2002",
+        "method": "chain_total_return_index then deflate",
+        "income_included": True,
+        "income_note": "dividends paid in the year",
+        "deflator": {"series_id": "CPIAUCNS", "source": "FRED"},
+        "series": [
+            {
+                "role": "price",
+                "series_id": "SYNTH",
+                "source": "fixture",
+                "url": "https://example.org/synthetic.csv",
+                "retrieval_date": "2026-12-25",
+                "licence": "synthetic",
+            }
+        ],
+        "short_history": False,
+    }
+    d.update(overrides)
+    return d
+
+
+def test_sidecar_valid_passes():
+    rv.validate_sidecar(_sidecar())
+
+
+@pytest.mark.parametrize(
+    "key", ["asset_class", "units", "method", "income_included", "series", "deflator"]
+)
+def test_sidecar_missing_key_fails(key):
+    d = _sidecar()
+    del d[key]
+    with pytest.raises(ValueError, match=key):
+        rv.validate_sidecar(d)
+
+
+def test_sidecar_income_excluded_needs_note():
+    with pytest.raises(ValueError, match="income_note"):
+        rv.validate_sidecar(_sidecar(income_included=False, income_note=""))
+
+
+def test_sidecar_series_entry_needs_url_and_date():
+    bad = _sidecar()
+    bad["series"][0]["retrieval_date"] = "25 Dec 2026"
+    with pytest.raises(ValueError, match="retrieval_date"):
+        rv.validate_sidecar(bad)
+    bad = _sidecar()
+    bad["series"][0]["url"] = "ftp://x"
+    with pytest.raises(ValueError, match="url"):
+        rv.validate_sidecar(bad)
+
+
+def test_write_table_writes_csv_and_sidecar(tmp_path):
+    table = pd.DataFrame(
+        {"nominal_index": [100.0, 110.0], "real_index": [100.0, 104.0]},
+        index=pd.to_datetime(["2000-12-31", "2001-12-31"]),
+    )
+    csv_path, json_path = rv.write_table(table, _sidecar(), tmp_path, "synthetic_equity")
+    back = pd.read_csv(csv_path)
+    assert list(back.columns) == ["date", "nominal_index", "real_index"]
+    assert back["date"].tolist() == ["2000-12-31", "2001-12-31"]
+    meta = json.loads(json_path.read_text())
+    assert meta["asset_class"] == "synthetic_equity"
+    assert meta["rows"] == 2
+    assert meta["first_date"] == "2000-12-31" and meta["last_date"] == "2001-12-31"
+
+
+def test_write_table_refuses_invalid_sidecar(tmp_path):
+    table = pd.DataFrame({"real_index": [1.0]}, index=pd.to_datetime(["2000-12-31"]))
+    with pytest.raises(ValueError):
+        rv.write_table(table, {"asset_class": "x"}, tmp_path, "x")
+    assert list(tmp_path.iterdir()) == []
+
+
+# --- Build from a provider ---------------------------------------------------
+
+
+class _FixtureProvider:
+    def __init__(self, data):
+        self.data = data
+        self.calls = []
+
+    def get_series(self, series_id, start=None, end=None):
+        self.calls.append(series_id)
+        return self.data[series_id]
+
+
+def test_build_asset_class_from_provider():
+    provider = _FixtureProvider(
+        {
+            "PX": _annual([100.0, 120.0]),
+            "CPI": _annual([100.0, 120.0]),
+        }
+    )
+    spec = {
+        "asset_class": "synthetic_equity",
+        "price": {"series_id": "PX", "source": "fixture", "url": "https://example.org/px"},
+        "income": None,
+        "income_note": "price only; the source gives no income",
+        "deflator": {"series_id": "CPI", "source": "fixture", "url": "https://example.org/cpi"},
+        "units": "real price index, base 100",
+        "licence": "synthetic",
+    }
+    table, sidecar = rv.build_asset_class(spec, provider, retrieval_date="2026-12-25")
+    assert table["nominal_index"].tolist() == pytest.approx([100.0, 120.0])
+    assert table["real_index"].tolist() == pytest.approx([100.0, 100.0])
+    assert sidecar["income_included"] is False
+    rv.validate_sidecar(sidecar)
+    assert provider.calls == ["PX", "CPI"]
+
+
+def test_committed_spec_builds_with_fixture_provider():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    spec = yaml.safe_load((root / "data/derived/asset_classes/spec.yml").read_text())
+    for entry in spec["asset_classes"]:
+        ids = [entry["price"]["series_id"], entry["deflator"]["series_id"]]
+        if entry.get("income"):
+            ids.append(entry["income"]["series_id"])
+        provider = _FixtureProvider({i: _annual([1.0, 2.0, 3.0]) for i in ids})
+        table, sidecar = rv.build_asset_class(entry, provider, retrieval_date="2026-12-25")
+        assert len(table) == 3
+        rv.validate_sidecar(sidecar)
