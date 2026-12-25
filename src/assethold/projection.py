@@ -39,6 +39,8 @@ simulate_paths          -- Core Monte Carlo path simulator (N x steps)
 project_value           -- High-level projection -> ProjectionResult
 project_horizons        -- Multi-horizon outlook table
 fan_chart_spec          -- Structured spec the plotting layer consumes
+format_outlook_table    -- Terminal outlook table with the caveats
+OUTLOOK_CAVEATS         -- Caveats printed under every outlook table
 HORIZON_TRADING_DAYS    -- Standard horizon -> trading-day mapping
 ProjectionResult        -- Dataclass with bands, terminal pcts, sample paths
 """
@@ -68,6 +70,18 @@ HORIZON_TRADING_DAYS: dict[str, int] = {
 
 # Default percentile bands. P10 (bear) / P50 (median) / P90 (bull).
 DEFAULT_PERCENTILES: tuple[float, ...] = (10.0, 50.0, 90.0)
+
+# Caveats printed under every outlook table (issue #13, "Caveats to display").
+OUTLOOK_CAVEATS: tuple[str, ...] = (
+    "Past performance does not predict future results",
+    "Projection assumes current positions held unchanged",
+    "Does not account for taxes, inflation, or life events",
+    "10-year projections have wide uncertainty; use for directional guidance, not precise planning",
+    "Tail risk (above P90 or below P10) is possible but not shown",
+)
+
+# Column labels for the default percentiles.
+_PERCENTILE_NAMES: dict[float, str] = {10.0: "bear", 50.0: "median", 90.0: "bull"}
 
 # Repo-root-relative default cache location.
 _DEFAULT_CACHE_DIR = os.path.join("data", "stocks", "cache")
@@ -459,3 +473,55 @@ def fan_chart_spec(
         spec["milestones"] = [float(m) for m in milestones]
 
     return spec
+
+
+# ---------------------------------------------------------------------------
+# Terminal outlook table
+# ---------------------------------------------------------------------------
+
+def format_outlook_table(
+    results: Mapping[str, ProjectionResult],
+    as_of: Optional[str] = None,
+    percentiles: Sequence[float] = DEFAULT_PERCENTILES,
+    currency: str = "$",
+    title: str = "Portfolio Future Outlook",
+) -> str:
+    """Render :func:`project_horizons` output as the terminal outlook table.
+
+    One row per horizon, in the order of ``results``, with the terminal
+    value at each requested percentile rounded to whole currency units.
+    The model and seed line and :data:`OUTLOOK_CAVEATS` follow the table.
+
+    Raises ``ValueError`` when ``results`` is empty, when the horizons do
+    not share one start value, or when a requested percentile is missing
+    from a result.
+    """
+    if not results:
+        raise ValueError("results is empty")
+    pcts = tuple(float(p) for p in percentiles)
+    items = list(results.items())
+    start = items[0][1].start_value
+    for label, res in items:
+        if not np.isclose(res.start_value, start):
+            raise ValueError(f"horizon {label!r} has start value {res.start_value}, expected {start}")
+        missing = [p for p in pcts if p not in res.terminal]
+        if missing:
+            raise ValueError(f"horizon {label!r} has no percentile {missing}")
+
+    def money(value: float) -> str:
+        return f"{currency}{value:,.0f}"
+
+    label_width = max(len(label) for label, _ in items) + 1
+    cells = [[money(res.terminal[p]) for p in pcts] for _, res in items]
+    heads = [f"P{p:g} ({_PERCENTILE_NAMES[p]})" if p in _PERCENTILE_NAMES else f"P{p:g}" for p in pcts]
+    width = max(len(c) for c in [*heads, *(c for row in cells for c in row)]) + 2
+
+    first = items[0][1]
+    lines = [f"{title} (as of {as_of})" if as_of else title, f"Current value: {money(start)}", ""]
+    lines.append(" " * label_width + "".join(h.rjust(width) for h in heads))
+    for (label, _), row in zip(items, cells):
+        lines.append(f"{label}:".ljust(label_width) + "".join(c.rjust(width) for c in row))
+    seed = "unseeded" if first.seed is None else f"seed {first.seed}"
+    lines += ["", f"Model: {first.model}, {seed}", "", "Caveats:"]
+    lines += [f"- {c}" for c in OUTLOOK_CAVEATS]
+    return "\n".join(lines)
