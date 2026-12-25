@@ -343,6 +343,26 @@ class MultiFamily:
                     years] + lp_preferred_interest_item - lp_distribution_item
                 lp_beginning_balance.append(round(lp_beginning_balance_item, 2))
 
+            share_classes = None
+            if 'share_classes' in equity['limited_partner']:
+                share_classes = self._accrue_share_classes(
+                    self._validated_share_classes(
+                        equity['limited_partner']['share_classes']),
+                    equity['limited_partner']['equity_contributions'][0],
+                    [leveraged_cash_flow[years + 1] * lp_equity_percent / 100
+                     for years in range(0, 10)])
+                # The LP totals are the sums over the classes.
+                for key in ('preferred_interest', 'distributions',
+                            'beginning_balance'):
+                    totals = [round(sum(values), 2) for values in zip(
+                        *(item[key] for item in share_classes))]
+                    if key == 'preferred_interest':
+                        lp_preferred_interest = totals
+                    elif key == 'distributions':
+                        lp_distributions = totals
+                    else:
+                        lp_beginning_balance = totals
+
             equity['limited_partner'][
                 'preferred_interest'] = lp_preferred_interest
             equity['limited_partner']['distributions'] = lp_distributions
@@ -411,6 +431,9 @@ class MultiFamily:
                     100 * (1 - promotion_over_preferred_return_percent / 100),
                     2)
             equity['limited_partner']['cash_flow'] = lp_cash_flow
+            if share_classes is not None:
+                equity['share_class_results'] = self._share_class_results(
+                    share_classes, lp_cash_flow[-1] - lp_distributions[-1])
 
             gp_cash_flow = []
             gp_cash_flow.append(
@@ -431,6 +454,103 @@ class MultiFamily:
             equity['general_partner']['cash_flow'] = gp_cash_flow
 
         return config
+
+    @staticmethod
+    def _validated_share_classes(classes):
+        """Check a ``finance.equity.limited_partner.share_classes`` list.
+
+        Each class is ``{name, equity_percent_of_lp, preferred_return_percent,
+        priority}``. Names and priorities must be unique, each share must lie
+        in (0, 100] and the shares must sum to 100. Returns the classes sorted
+        by ``priority`` (1 is paid first). Raises ``ValueError`` otherwise.
+        """
+        if not isinstance(classes, list) or not classes:
+            raise ValueError("share_classes must be a non-empty list")
+        checked = []
+        for index, item in enumerate(classes):
+            if not isinstance(item, dict):
+                raise ValueError(f"share_classes[{index}] must be a mapping")
+            for key in ("equity_percent_of_lp", "preferred_return_percent",
+                        "priority"):
+                value = item.get(key)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(
+                        f"share_classes[{index}].{key} must be a number")
+            if not 0 < item["equity_percent_of_lp"] <= 100:
+                raise ValueError(
+                    f"share_classes[{index}].equity_percent_of_lp must lie "
+                    "in (0, 100]")
+            checked.append({
+                "name": str(item.get("name", index)),
+                "equity_percent_of_lp": float(item["equity_percent_of_lp"]),
+                "preferred_return_percent": float(
+                    item["preferred_return_percent"]),
+                "priority": item["priority"],
+            })
+        if len({item["name"] for item in checked}) != len(checked):
+            raise ValueError("share_classes names must be unique")
+        if len({item["priority"] for item in checked}) != len(checked):
+            raise ValueError("share_classes priorities must be unique")
+        if abs(sum(item["equity_percent_of_lp"] for item in checked)
+               - 100) > 1e-9:
+            raise ValueError(
+                "share_classes equity_percent_of_lp must sum to 100")
+        return sorted(checked, key=lambda item: item["priority"])
+
+    @staticmethod
+    def _accrue_share_classes(classes, lp_contribution, lp_cash_by_year):
+        """Run the LP preferred-interest accrual per class, in priority order.
+
+        ``lp_contribution`` is the LP equity contribution at t = 0 (negative)
+        and ``lp_cash_by_year`` the LP share of the leveraged cash flow in
+        years 1 to 10. Each class contributes ``equity_percent_of_lp`` of the
+        LP equity and accrues its own preferred return on its balance. In each
+        year the classes are paid in priority order from the LP cash: a class
+        takes its balance plus preferred interest, or what cash is left, and
+        a later class receives only what the earlier classes leave.
+        """
+        results = []
+        for item in classes:
+            contribution = lp_contribution * item["equity_percent_of_lp"] / 100
+            results.append(dict(item, contributions=[contribution],
+                                preferred_interest=[], distributions=[],
+                                beginning_balance=[round(-contribution, 2)]))
+        balances = [-item["contributions"][0] for item in results]
+        for cash in lp_cash_by_year:
+            available = cash
+            for index, item in enumerate(results):
+                interest = balances[index] * item["preferred_return_percent"] / 100
+                owed = balances[index] + interest
+                paid = 0
+                if available > 0:
+                    paid = owed if owed < available else available
+                    available -= paid
+                balances[index] = owed - paid
+                item["preferred_interest"].append(round(interest, 2))
+                item["distributions"].append(round(paid, 2))
+                item["beginning_balance"].append(round(balances[index], 2))
+        return results
+
+    @staticmethod
+    def _share_class_results(classes, lp_final_split):
+        """Per-class cash flow, IRR and equity multiple.
+
+        The LP share of the final-year split (after the GP promote) is shared
+        by ``equity_percent_of_lp``. Returns ``[{name, equity_percent_of_lp,
+        preferred_return_percent, priority, contributions, preferred_interest,
+        distributions, beginning_balance, cash_flow, irr, equity_multiple}]``.
+        """
+        for item in classes:
+            cash_flow = [item["contributions"][0]] + list(item["distributions"])
+            cash_flow[-1] = round(
+                cash_flow[-1] + lp_final_split * item["equity_percent_of_lp"] / 100,
+                2)
+            item["cash_flow"] = cash_flow
+            item["irr"] = round(npf.irr(cash_flow) * 100, 2)
+            inflow = sum(value for value in cash_flow if value > 0)
+            outflow = -sum(value for value in cash_flow if value < 0)
+            item["equity_multiple"] = round(inflow / outflow, 2)
+        return classes
 
     @staticmethod
     def _validated_waterfall_tiers(tiers, preferred_return_percent):
