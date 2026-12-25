@@ -13,8 +13,17 @@ as percentages; this module expects decimal returns, so divide those files
 by 100 before calling.
 
 The caller supplies the factor series; nothing is fetched. Standard errors
-are the classical OLS errors (homoskedastic, uncorrelated residuals);
-heteroskedasticity- or autocorrelation-robust errors are not provided.
+are the classical OLS errors (homoskedastic, uncorrelated residuals) by
+default. ``cov_type="hac"`` gives the Newey-West heteroskedasticity- and
+autocorrelation-consistent errors (Newey and West, Econometrica 55(3), 1987,
+pp. 703-708) with Bartlett weights ``w_l = 1 - l / (L + 1)``:
+
+``V = (X'X)^-1 S (X'X)^-1``, ``S = sum_t e_t^2 x_t x_t' + sum_{l=1..L} w_l
+sum_{t>l} e_t e_{t-l} (x_t x_{t-l}' + x_{t-l} x_t')``.
+
+The lag count ``L`` has no default; the caller chooses it. No small-sample
+degrees-of-freedom scaling is applied to ``V`` (some packages multiply it by
+``n / (n - p)``); with ``L = 0`` it is White's HC0 estimator.
 """
 from __future__ import annotations
 
@@ -50,6 +59,10 @@ class FactorModelResult:
     #: ``alpha + sum(contributions)`` equals the mean excess return.
     contributions: dict[str, float]
     mean_excess_return: float
+    #: ``"ols"`` (classical) or ``"hac"`` (Newey-West) standard errors.
+    cov_type: str = "ols"
+    #: Newey-West lag count ``L``; ``None`` for classical errors.
+    hac_lags: int | None = None
 
     def annualised_alpha(self, periods_per_year: int) -> float:
         """Compound the per-period alpha over ``periods_per_year`` periods."""
@@ -69,8 +82,13 @@ def fit_factor_model(
     excess_returns: Sequence[float] | np.ndarray | pd.Series,
     factor_returns: Mapping[str, Sequence[float] | np.ndarray | pd.Series] | pd.DataFrame,
     factors: Sequence[str] | None = None,
+    cov_type: str = "ols",
+    hac_lags: int | None = None,
 ) -> FactorModelResult:
     """Regress excess returns on the named factor columns by OLS.
+
+    ``cov_type`` is ``"ols"`` (classical errors) or ``"hac"`` (Newey-West
+    errors with ``hac_lags`` lags, an integer from 0 to ``n - 1``, required).
 
     ``factor_returns`` maps a factor name to its return series (or is a
     DataFrame); ``factors`` selects and orders the columns, all of them by
@@ -78,6 +96,15 @@ def fit_factor_model(
     of ``excess_returns``. More observations than coefficients are needed,
     and the factor columns must not be collinear.
     """
+    if cov_type not in ("ols", "hac"):
+        raise ValueError(f"cov_type must be 'ols' or 'hac', got {cov_type!r}")
+    if cov_type == "ols" and hac_lags is not None:
+        raise ValueError("hac_lags applies only with cov_type='hac'")
+    if cov_type == "hac" and (
+        hac_lags is None or isinstance(hac_lags, bool) or not isinstance(hac_lags, (int, np.integer))
+        or hac_lags < 0
+    ):
+        raise ValueError("cov_type='hac' needs hac_lags, a non-negative integer")
     y = _column("excess_returns", excess_returns)
     names = tuple(factors) if factors is not None else tuple(factor_returns.keys())
     if not names:
@@ -99,7 +126,18 @@ def fit_factor_model(
     resid = y - x @ coef
     dof = n - p
     sigma2 = float(resid @ resid) / dof
-    cov = sigma2 * np.linalg.inv(x.T @ x)
+    bread = np.linalg.inv(x.T @ x)
+    if cov_type == "hac":
+        if hac_lags >= n:
+            raise ValueError(f"hac_lags must be below the {n} observations")
+        xe = x * resid[:, None]
+        meat = xe.T @ xe
+        for lag in range(1, int(hac_lags) + 1):
+            gamma = xe[lag:].T @ xe[:-lag]
+            meat += (1.0 - lag / (hac_lags + 1.0)) * (gamma + gamma.T)
+        cov = bread @ meat @ bread
+    else:
+        cov = sigma2 * bread
     se = np.sqrt(np.diag(cov))
     ss_tot = float(np.sum((y - y.mean()) ** 2))
     ss_res = float(resid @ resid)
@@ -124,6 +162,8 @@ def fit_factor_model(
         n_obs=n,
         contributions={k: betas[k] * float(cols[i].mean()) for i, k in enumerate(names)},
         mean_excess_return=float(y.mean()),
+        cov_type=cov_type,
+        hac_lags=None if hac_lags is None else int(hac_lags),
     )
 
 
@@ -132,12 +172,15 @@ def fit_fama_french(
     factor_data: pd.DataFrame | Mapping[str, Sequence[float]],
     model: str = "3",
     returns_are_excess: bool = True,
+    cov_type: str = "ols",
+    hac_lags: int | None = None,
 ) -> FactorModelResult:
     """Fit the Fama-French 3- or 5-factor model (``model`` ``"3"`` or ``"5"``).
 
     ``factor_data`` holds the French-library columns in decimal returns. With
     ``returns_are_excess=False`` the ``RF`` column is subtracted from
-    ``returns`` first.
+    ``returns`` first. ``cov_type`` and ``hac_lags`` are passed to
+    :func:`fit_factor_model`.
     """
     key = str(model)
     if key not in _MODELS:
@@ -150,4 +193,4 @@ def fit_fama_french(
         if len(rf) != len(y):
             raise ValueError("RF must have the length of returns")
         y = y - rf
-    return fit_factor_model(y, factor_data, factors=_MODELS[key])
+    return fit_factor_model(y, factor_data, factors=_MODELS[key], cov_type=cov_type, hac_lags=hac_lags)
