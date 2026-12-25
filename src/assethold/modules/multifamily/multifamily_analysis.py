@@ -5,6 +5,8 @@ from yaml.loader import SafeLoader
 import numpy_financial as npf
 import plotly.graph_objects as go
 
+from assethold.modules.multifamily.operating_metrics import going_in_cap_rate
+
 
 class MultiFamily:
 
@@ -682,25 +684,16 @@ class MultiFamily:
         return config
 
     def add_Cap_Rate(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
+        """Fill a missing entry cap rate with year-0 NOI / purchase price (%).
 
-            cap_rate_based_on_NOI = None
-            if len(project['entry']['NOI']['Amount']) > 0:
-                cap_rate_based_on_NOI = project['NOI']['Amount'][0] / project[
-                    'Purchase_Price'] * 100
-            cap_rate_based_on_GPR = None
-            if len(project['entry']['GPR']) > 0:
-                cap_rate_based_on_GPR = project['entry']['GPR'][0]
-            if cap_rate_based_on_NOI is not None and cap_rate_based_on_GPR is not None:
-                cap_rate_diff = abs(cap_rate_based_on_NOI -
-                                    cap_rate_based_on_GPR)
-                assert cap_rate_diff < 0.3
-                print(
-                    f"Cap Rate difference using NOI & GPR differ by {cap_rate_diff}"
-                )
-            if project['entry']['Cap_Rate'] is None:
-                project['entry']['Cap_Rate'] = cap_rate_based_on_NOI
+        Run after ``add_missing_inputs`` so the NOI list exists. A cap rate
+        the input gives is kept.
+        """
+        for project in config['projects']:
+            if project['entry']['Cap_Rate'] is None and project['NOI']['amount']:
+                project['entry']['Cap_Rate'] = going_in_cap_rate(
+                    project['NOI']['amount'][0],
+                    project['entry']['Purchase_Price'])
 
         return config
 
