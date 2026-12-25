@@ -1,0 +1,185 @@
+"""Anchor and projection formulas on SYNTHETIC fixtures (issue #44).
+
+Every expected value is worked by hand from the formula in
+docs/asset_value_method.md; no market value is asserted.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pytest
+
+from assethold.modules.asset_value import anchors, projection
+
+FIXTURE = Path(__file__).parent / "fixtures" / "synthetic_inputs.yml"
+
+
+# --- anchors ---------------------------------------------------------------
+
+
+def test_fisher_real_rate():
+    # (1.05 / 1.03) - 1 = 0.0194175 (to 7 places)
+    assert anchors.fisher_real_rate(0.05, 0.03) == pytest.approx(0.0194175, abs=5e-8)
+
+
+def test_equity_anchor_cape():
+    a = anchors.equity_cape(
+        cape=25.0,
+        cape_long_run_mean=20.0,
+        real_bond_yield=0.02,
+        dividend_yield=0.015,
+        real_earnings_growth=0.01,
+    )
+    assert a.valuation_gap == pytest.approx(0.25)  # 25/20 - 1
+    assert a.diagnostics["earnings_yield"] == pytest.approx(0.04)  # 1/25
+    assert a.diagnostics["excess_earnings_yield"] == pytest.approx(0.02)  # 0.04 - 0.02
+    assert a.income_yield == pytest.approx(0.015)
+    assert a.real_growth == pytest.approx(0.01)
+
+
+def test_bond_anchor_price_gap_from_duration():
+    a = anchors.bond_real_yield(
+        nominal_yield=0.04,
+        expected_inflation=0.02,
+        neutral_real_rate=0.01,
+        modified_duration=8.0,
+    )
+    real = 1.04 / 1.02 - 1
+    assert a.income_yield == pytest.approx(real)
+    assert a.diagnostics["real_yield_gap"] == pytest.approx(real - 0.01)
+    # yield above neutral -> price below anchor: -D * gap
+    assert a.valuation_gap == pytest.approx(-8.0 * (real - 0.01))
+    # held to maturity: no valuation term in the projection
+    assert a.reverts is False
+
+
+def test_housing_anchor_rent_to_price():
+    a = anchors.housing_rent(
+        rent_to_price=0.04,
+        rent_to_price_long_run_mean=0.05,
+        cost_ratio=0.25,
+        real_rent_growth=0.005,
+        price_to_income=5.0,
+        price_to_income_long_run_mean=4.0,
+    )
+    assert a.valuation_gap == pytest.approx(0.25)  # 0.05/0.04 - 1
+    assert a.income_yield == pytest.approx(0.03)  # 0.04 * (1 - 0.25)
+    assert a.diagnostics["price_to_income_gap"] == pytest.approx(0.25)
+
+
+def test_real_price_and_reversion_gap():
+    real_now = anchors.real_price(nominal_price=200.0, cpi=250.0, cpi_base=100.0)
+    assert real_now == pytest.approx(80.0)
+    a = anchors.real_price_reversion(
+        nominal_price=200.0,
+        cpi=250.0,
+        cpi_base=100.0,
+        real_price_long_run_mean=64.0,
+        carry_yield=0.0,
+        real_drift=0.0,
+    )
+    assert a.valuation_gap == pytest.approx(0.25)  # 80/64 - 1
+
+
+def test_cash_anchor():
+    a = anchors.cash_tbill(tbill_yield=0.03, expected_inflation=0.03, neutral_real_rate=0.005)
+    assert a.income_yield == pytest.approx(0.0)
+    assert a.diagnostics["real_yield_gap"] == pytest.approx(-0.005)
+    assert a.valuation_gap is None
+    assert a.reverts is False
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.nan])
+def test_anchor_rejects_non_positive_cape(bad):
+    with pytest.raises(ValueError):
+        anchors.equity_cape(
+            cape=bad,
+            cape_long_run_mean=20.0,
+            real_bond_yield=0.0,
+            dividend_yield=0.0,
+            real_earnings_growth=0.0,
+        )
+
+
+def test_inflation_at_or_below_minus_one_rejected():
+    with pytest.raises(ValueError):
+        anchors.fisher_real_rate(0.05, -1.0)
+
+
+# --- projection ------------------------------------------------------------
+
+
+def test_building_block_full_reversion():
+    # (1.02)(1.01)(1/1.25)^(1/10) - 1
+    r = projection.building_block_real_return(
+        income_yield=0.02, real_growth=0.01, valuation_gap=0.25, horizon_years=10
+    )
+    expected = 1.02 * 1.01 * (1 / 1.25) ** 0.1 - 1
+    assert r == pytest.approx(expected)
+
+
+def test_building_block_no_valuation_term():
+    r = projection.building_block_real_return(
+        income_yield=0.02, real_growth=0.0, valuation_gap=None, horizon_years=10
+    )
+    assert r == pytest.approx(0.02)
+
+
+def test_building_block_rejects_gap_at_minus_one():
+    with pytest.raises(ValueError):
+        projection.building_block_real_return(0.0, 0.0, -1.0, 10)
+
+
+def test_fixture_projects_three_scenarios_per_class():
+    table = projection.project_from_file(FIXTURE)
+    classes = {row["asset_class"] for row in table}
+    assert classes == {"equities", "bonds", "housing", "gold", "commodities", "cash"}
+    assert {row["scenario"] for row in table} == {"base", "higher_inflation", "policy_normalised"}
+    assert len(table) == 18
+    # units are in every column header
+    for key in table[0]:
+        assert key in {"asset_class", "scenario", "method"} or "_pct" in key
+
+
+def test_fixture_cash_higher_inflation_value():
+    # SYNTHETIC fixture: base tbill 0.04, inflation 0.02; higher_inflation sets inflation 0.05
+    table = projection.project_from_file(FIXTURE)
+    row = next(r for r in table if r["asset_class"] == "cash" and r["scenario"] == "higher_inflation")
+    assert row["real_return_pct_per_yr"] == pytest.approx((1.04 / 1.05 - 1) * 100)
+
+
+def test_scenario_override_of_unknown_input_rejected(tmp_path):
+    bad = FIXTURE.read_text().replace("cape_long_run_mean: 18.0", "cape_long_run_mean: 18.0\n      not_an_input: 1.0", 1)
+    p = tmp_path / "bad.yml"
+    p.write_text(bad)
+    with pytest.raises(ValueError, match="not_an_input"):
+        projection.project_from_file(p)
+
+
+def test_inputs_without_citation_rejected_unless_synthetic(tmp_path):
+    text = FIXTURE.read_text().replace("synthetic: true", "synthetic: false")
+    p = tmp_path / "uncited.yml"
+    p.write_text(text)
+    with pytest.raises(ValueError, match="citation"):
+        projection.project_from_file(p)
+
+
+def test_range_summary_whiskers():
+    table = projection.project_from_file(FIXTURE)
+    summary = projection.summarise(table)
+    eq = summary["equities"]
+    vals = [r["real_return_pct_per_yr"] for r in table if r["asset_class"] == "equities"]
+    assert eq["base_pct_per_yr"] in vals
+    assert eq["low_pct_per_yr"] == pytest.approx(min(vals))
+    assert eq["high_pct_per_yr"] == pytest.approx(max(vals))
+
+
+def test_chart_written(tmp_path):
+    pytest.importorskip("matplotlib")
+    from assethold.modules.asset_value import chart
+
+    out = tmp_path / "asset_value.png"
+    chart.write_chart(projection.project_from_file(FIXTURE), out, source_note="SYNTHETIC fixture")
+    assert out.exists() and out.stat().st_size > 1000

@@ -1,0 +1,81 @@
+# Asset-class value anchors and 10-year real-return ranges
+
+Each asset class gets a fundamental anchor, the gap between today's price and that anchor, and a 10-year real-return range under three scenarios. One bar chart shows the results. This is general education, not personal investment advice: it makes no buy or sell call on any security and uses no real holdings (issue #44).
+
+Code: `src/assethold/modules/asset_value/`. Tests: `tests/modules/asset_value/`. Build: `python scripts/data/build_asset_value_chart.py --inputs <file> --out-dir <dir>`.
+
+## Status
+
+The formulas, the input-file checks and the chart are tested on a SYNTHETIC fixture (`tests/modules/asset_value/fixtures/synthetic_inputs.yml`). No market input is committed. Each class's input values are not established until the #43 tables are committed with retrieval dates, because the cloud network refused FRED and Stooq. A real run needs a cited input file. The loader rejects a file that is not marked `synthetic: true` unless every class has a `source` and a `locator`, and every scenario has a `basis`.
+
+## Anchors
+
+Rates are decimal fractions per year in code and percent per year in the output columns. A price gap is today's price divided by the anchor, minus one.
+
+| Class | Method key | Anchor | Price gap | Income and growth in the projection |
+|---|---|---|---|---|
+| Equities | `equity_cape` | CAPE (price over 10-year average real earnings) against its long-run mean; earnings yield 1/CAPE against the real bond yield | CAPE / mean − 1 | dividend yield; real earnings growth |
+| Bonds | `bond_real_yield` | real yield (exact Fisher relation) against the long-run neutral real rate | −D × (real yield − neutral), first-order duration estimate | the real yield, held to maturity; no reversion |
+| Housing | `housing_rent` | rent-to-price against its long-run mean; price-to-income as a second check | mean rent-to-price / rent-to-price − 1 | rent-to-price × (1 − cost ratio); real rent growth |
+| Gold, commodities | `real_price_reversion` | price deflated by CPI against its long-run mean real price | real price / mean − 1 | carry yield; real drift of the anchor |
+| Cash | `cash_tbill` | T-bill yield against inflation (exact Fisher relation) | none | the real T-bill yield; no reversion |
+
+Method sources. These are bibliographic references. The papers were not read from the cloud network, so equation and page locators are not established:
+
+- CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2).
+- Neutral real rate: Holston, K., Laubach, T. and Williams, J. C. (2017), "Measuring the natural rate of interest: International trends and determinants", *Journal of International Economics* 108.
+- Rent-to-price as the housing anchor: Himmelberg, C., Mayer, C. and Sinai, T. (2005), "Assessing High House Prices: Bubbles, Fundamentals and Misperceptions", *Journal of Economic Perspectives* 19(4).
+- Gold against CPI: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", *Financial Analysts Journal* 69(4).
+- Real commodity price reversion: Cashin, P., McDermott, C. J. and Scott, A. (2002), "Booms and slumps in world commodity prices", *Journal of Development Economics* 69(1).
+- Building-block return decomposition: Grinold, R. and Kroner, K. (2002), "The Equity Risk Premium", *Investment Insights* 5(3), Barclays Global Investors.
+- Fisher relation: Fisher, I. (1930), *The Theory of Interest*.
+
+## Projection
+
+Annual real return over the horizon H (10 years):
+
+    (1 + income yield) × (1 + real growth) × (1 + price gap) ^ (−1/H) − 1
+
+This is a geometric form of the building-block decomposition. The last factor assumes the whole price gap closes by year H. Full reversion within 10 years is an assumption, not a finding: published work reports slow and uncertain reversion, so treat the range as an illustration of the anchor, not a forecast. Bonds held to maturity and cash omit the factor.
+
+## Scenarios
+
+The input file holds one table of inputs per class. Each scenario lists only the inputs it changes and a cited `basis`:
+
+- `base`: current trends, inputs as given.
+- `higher_inflation`: expected inflation raised; the caller sets which yields and growth rates move with it.
+- `policy_normalised`: real rates at the long-run neutral rate, with subsidies and price supports removed. The caller sets the inputs, for example a T-bill or bond yield that puts the real yield at neutral, or housing rent growth without support.
+
+The output is ranges, not point promises. In the chart the bar is the base scenario and the whiskers run from the lowest to the highest of the three scenarios.
+
+## Input file layout
+
+```yaml
+synthetic: false
+horizon_years: 10
+source_note: "text printed under the chart"
+classes:
+  equities:
+    method: equity_cape
+    inputs: {cape: ..., cape_long_run_mean: ..., real_bond_yield: ..., dividend_yield: ..., real_earnings_growth: ...}
+    citations:
+      - {source: "publisher, title, date", locator: "table or series id", retrieved: "yyyy-mm-dd"}
+scenarios:
+  base: {basis: "...", overrides: {}}
+  higher_inflation: {basis: "...", overrides: {cash: {expected_inflation: ...}}}
+  policy_normalised: {basis: "...", overrides: {...}}
+```
+
+An unknown input name, method or class fails the load.
+
+## Chart
+
+The chart has two panels, each with a single axis. The top panel shows the base real return in %/yr with the scenario whiskers. The bottom panel shows the price against its anchor in %, and cash has no bar because it has no price anchor. Colours come from the Okabe-Ito colour-blind-safe palette. The source note and the education-only statement are printed under the chart.
+
+## Continual improvement
+
+- [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
+- [ ] Read the method papers and add equation and page locators.
+- [ ] Partial reversion (a fraction of the gap closed by year H) as a scenario input, once a published reversion speed is cited.
+- [ ] Equity growth from a cited long-run real earnings series instead of a caller input.
+- [ ] Ranges from historical dispersion of 10-year real returns, alongside the scenario whiskers.
