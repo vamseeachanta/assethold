@@ -1,7 +1,6 @@
 """risk_metrics writes a screening_status summary (issue #29)."""
 
 import json
-from pathlib import Path
 
 import pandas as pd
 
@@ -49,7 +48,9 @@ def test_steady_portfolio_passes_with_default_thresholds(tmp_path):
 
 def test_drawdown_beyond_threshold_flags(tmp_path):
     # B alone: peak 1.01, trough 1.01 * 0.70, drawdown exactly -0.30.
-    RiskMetricsWorkflow().router(_cfg(tmp_path, {"B": 1.0}, {"max_drawdown": -0.2, "min_sharpe": -1000.0}))
+    RiskMetricsWorkflow().router(
+        _cfg(tmp_path, {"B": 1.0}, {"max_drawdown": -0.2, "min_sharpe": -1000.0})
+    )
     summary = _summary(tmp_path)
     assert summary["screening_status"] == "FLAG"
     assert abs(summary["details"]["max_drawdown"] - (-0.30)) < 1e-12
