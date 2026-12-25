@@ -4,6 +4,7 @@
 
 import copy
 import itertools
+from typing import Any
 
 from assethold.modules.multifamily.multifamily_analysis import MultiFamily
 
@@ -47,7 +48,7 @@ SENSITIVITY_PARAMETERS = {
 }
 
 
-def _apply_percent_change(project, kind, percent):
+def _apply_percent_change(project: dict[str, Any], kind: str, percent: float) -> None:
     """Apply a percent change to the raw inputs of a (deep-copied) project.
 
     The project must be an unprocessed raw project dict (derived lists such as
@@ -86,7 +87,7 @@ def _apply_percent_change(project, kind, percent):
         raise ValueError(f"Unknown sensitivity kind: {kind}")
 
 
-def _compute_metrics_for_project(raw_project):
+def _compute_metrics_for_project(raw_project: dict[str, Any]) -> dict[str, Any]:
     """Run the full underwriting pipeline on a single raw project and return
     its IRR / equity-multiple / DSCR. Reuses the existing MultiFamily methods."""
     mf = MultiFamily()
@@ -101,11 +102,11 @@ def _compute_metrics_for_project(raw_project):
     }
 
 
-def get_sensitivity_arrays(project):
+def get_sensitivity_arrays(project: dict[str, Any]) -> dict[str, list[float]]:
     """Return the {parameter_key: [percent, ...]} sensitivity arrays from the
     project config, restricted to known/non-empty parameters."""
     sensitivity = project.get("sensitivity", {}) or {}
-    arrays = {}
+    arrays: dict[str, list[float]] = {}
     for key, deltas in sensitivity.items():
         if key not in SENSITIVITY_PARAMETERS:
             continue
@@ -115,7 +116,7 @@ def get_sensitivity_arrays(project):
     return arrays
 
 
-def run_one_way_sensitivity(raw_project):
+def run_one_way_sensitivity(raw_project: dict[str, Any]) -> list[dict[str, Any]]:
     """One-way (tornado) sensitivity: vary each parameter independently while
     holding the others at base, sweeping each parameter's percent-change array.
 
@@ -125,7 +126,7 @@ def run_one_way_sensitivity(raw_project):
     """
     raw_project = copy.deepcopy(raw_project)
     arrays = get_sensitivity_arrays(raw_project)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for key, deltas in arrays.items():
         label = SENSITIVITY_PARAMETERS[key]["label"]
         kind = SENSITIVITY_PARAMETERS[key]["kind"]
@@ -142,8 +143,8 @@ def run_one_way_sensitivity(raw_project):
     return rows
 
 
-def run_stress_tests(config_filename="multifamily_2.yaml", project_index=0,
-                     mode="grid"):
+def run_stress_tests(config_filename: str = "multifamily_2.yaml", project_index: int = 0,
+                     mode: str = "grid") -> dict[str, Any]:
     """Run financial stress tests for a multifamily project (issue #36 item e).
 
     Consumes the percent-change arrays under the project's ``sensitivity:`` block
@@ -181,7 +182,7 @@ def run_stress_tests(config_filename="multifamily_2.yaml", project_index=0,
     arrays = get_sensitivity_arrays(raw_project)
     parameter_order = list(arrays.keys())
 
-    result = {
+    result: dict[str, Any] = {
         "base": base,
         "parameters": arrays,
         "parameter_order": parameter_order,
@@ -197,7 +198,7 @@ def run_stress_tests(config_filename="multifamily_2.yaml", project_index=0,
     shape = tuple(len(arrays[k]) for k in parameter_order)
     result["shape"] = shape
 
-    rows = []
+    rows: list[dict[str, Any]] = []
     delta_lists = [arrays[k] for k in parameter_order]
     for combo in itertools.product(*delta_lists):
         stressed = copy.deepcopy(raw_project)
@@ -213,7 +214,7 @@ def run_stress_tests(config_filename="multifamily_2.yaml", project_index=0,
     return result
 
 
-def stress_matrix_to_dataframe(result):
+def stress_matrix_to_dataframe(result: dict[str, Any]) -> Any:
     """Convert a run_stress_tests result into a pandas DataFrame (optional
     convenience for report tables). Imported lazily so pandas stays optional."""
     import pandas as pd

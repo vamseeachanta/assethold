@@ -3,6 +3,7 @@
 
 import logging
 import os
+from typing import Any
 
 import ffn
 import matplotlib.pyplot as plt
@@ -11,10 +12,10 @@ import pandas as pd
 
 class InvestmentValueFfn:
 
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def router(self, cfg, prices_data):
+    def router(self, cfg: dict[str, Any], prices_data: pd.DataFrame) -> dict[str, Any]:
 
         prices_data = self.prepare_data(prices_data)
         data = self.get_daily_returns(cfg, prices_data)
@@ -36,7 +37,7 @@ class InvestmentValueFfn:
         self.get_statistics(data)
         return data
 
-    def get_statistics(self, data):
+    def get_statistics(self, data: pd.DataFrame) -> tuple[Any, Any, Any]:
 
         perf_stats = data.calc_stats()
         stats_summary = perf_stats.stats
@@ -44,7 +45,7 @@ class InvestmentValueFfn:
 
         return perf_stats, stats_summary, lookback_returns
 
-    def get_daily_returns(self, cfg, prices_data):
+    def get_daily_returns(self, cfg: dict[str, Any], prices_data: pd.DataFrame) -> pd.DataFrame:
 
         prices_data = prices_data.copy()
         returns = ffn.to_log_returns(prices_data['Close'])
@@ -55,7 +56,7 @@ class InvestmentValueFfn:
 
         return prices_data
 
-    def get_monthly_returns(self, cfg, prices_data):
+    def get_monthly_returns(self, cfg: dict[str, Any], prices_data: pd.DataFrame) -> pd.DataFrame:
 
         prices_data = prices_data.copy()
         prices_data.sort_index(inplace=True)
@@ -69,7 +70,8 @@ class InvestmentValueFfn:
 
         return monthly_returns
 
-    def plot_returns(self, cfg, daily_returns, prices_data):
+    def plot_returns(self, cfg: dict[str, Any], daily_returns: pd.DataFrame,
+                     prices_data: pd.DataFrame) -> None:
         import matplotlib.dates as mdates
 
         ticker = cfg['input']['ticker']
@@ -93,7 +95,7 @@ class InvestmentValueFfn:
             plt.savefig(plot_path)
         plt.close()
 
-    def save_results(self, cfg, prices_data, file_name):
+    def save_results(self, cfg: dict[str, Any], prices_data: pd.DataFrame, file_name: str) -> None:
         if 'Analysis' not in cfg or 'analysis_root_folder' not in cfg.get('Analysis', {}):
             logging.warning("Skipping save_results: 'Analysis.analysis_root_folder' not configured")
             return

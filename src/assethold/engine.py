@@ -4,6 +4,7 @@
 import logging
 import os
 import sys
+from typing import Any, Protocol
 
 from assetutilities.common.file_management import FileManagement
 from assetutilities.common.update_deep import AttributeDict
@@ -27,9 +28,9 @@ from assethold.modules.workflow_io import output_root
 
 def engine(
     inputfile: str | None = None,
-    cfg: dict = None,
+    cfg: dict | None = None,
     config_flag: bool = True,
-    root_folder: str = None,
+    root_folder: str | None = None,
     log_to_file: bool = True,
     embed: bool = False,
 ) -> dict:
@@ -90,6 +91,10 @@ def engine(
     return cfg_base
 
 
+class _Router(Protocol):
+    def router(self, cfg: Any) -> Any: ...
+
+
 def _dispatch(basename: str, cfg_base: dict) -> dict:
     """Route ``cfg_base`` to the workflow router for ``basename``.
 
@@ -101,7 +106,7 @@ def _dispatch(basename: str, cfg_base: dict) -> dict:
         stks = Stocks()
         cfg_base = stks.router(cfg_base)
     elif basename == "portfolio":
-        workflow = PortfolioWorkflow()
+        workflow: _Router = PortfolioWorkflow()
         cfg_base = workflow.router(cfg_base)
     elif basename == "options":
         workflow = OptionsWorkflow()
@@ -127,7 +132,7 @@ def _dispatch(basename: str, cfg_base: dict) -> dict:
     return cfg_base
 
 
-def validate_arguments_run_methods(inputfile):
+def validate_arguments_run_methods(inputfile: str | None) -> str:
     """
     Validate inputs for following run methods:
     - module (i.e. python -m digitalmodel input.yml)

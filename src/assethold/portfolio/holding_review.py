@@ -67,7 +67,11 @@ def compare(rows: list[Holding], *, today: date, years: int, rate: float) -> lis
                     as_of=row.as_of.isoformat(), age_days=age, source=row.source,
                     days_to_cash=row.days_to_cash, issues=issues, annual_carry=None,
                     initial_capital=None, npv=None, npv_per_unit=None)
-        if not issues:
+        # An empty issue list means no input is missing; the explicit checks
+        # narrow the optional fields for the type checker.
+        if (not issues and row.income is not None and row.costs is not None
+                and row.equity_today is not None and row.upfront is not None
+                and row.net_exit is not None):
             carry = row.income - row.costs
             capital = row.equity_today + row.upfront
             npv = carry * factor + row.net_exit / (1 + rate) ** years - capital

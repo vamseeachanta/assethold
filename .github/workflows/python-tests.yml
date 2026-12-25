@@ -122,6 +122,7 @@ jobs:
         src/assethold/common/configure_embed.py
         src/assethold/common/provenance.py
         src/assethold/dividend_forecast.py
+        src/assethold/engine.py
         src/assethold/fundamentals.py
         src/assethold/fundamentals_report.py
         src/assethold/logging_config.py
@@ -153,6 +154,7 @@ jobs:
         src/assethold/modules/multifamily/__init__.py
         src/assethold/modules/multifamily/__main__.py
         src/assethold/modules/multifamily/multifamily.py
+        src/assethold/modules/multifamily/multifamily_stress.py
         src/assethold/modules/multifamily/utilities.py
         src/assethold/modules/net_lease/__init__.py
         src/assethold/modules/net_lease/analysis.py
@@ -177,6 +179,9 @@ jobs:
         src/assethold/modules/stocks/cache.py
         src/assethold/modules/stocks/charts/__init__.py
         src/assethold/modules/stocks/charts/institutional_charts.py
+        src/assethold/modules/stocks/charts/price_charts.py
+        src/assethold/modules/stocks/investment_value.py
+        src/assethold/modules/stocks/investment_value_ffn.py
         src/assethold/modules/stocks/portfolio.py
         src/assethold/modules/stocks/providers/__init__.py
         src/assethold/modules/stocks/providers/finnhub_provider.py
@@ -187,6 +192,7 @@ jobs:
         src/assethold/performance.py
         src/assethold/portfolio/__init__.py
         src/assethold/portfolio/allocation.py
+        src/assethold/portfolio/holding_review.py
         src/assethold/portfolio/ingest.py
         src/assethold/portfolio/positions.py
         src/assethold/portfolio/reports.py
