@@ -3,10 +3,16 @@
 # Series ids follow docs/data_sources.md (issue #42). Only asset classes whose
 # source is chosen there are listed; the others are not established yet.
 retrieval_note: >-
-  Tables retrieved from fred.stlouisfed.org on 25 Dec 2026 (fredgraph.csv,
-  no key). Only complete calendar years are kept. The table ends at 2024:
-  FRED holds no CPIAUCSL value for October 2025, so the 2025 CPI annual mean
-  is not established, and 2026 is incomplete in both series.
+  No table is committed. The rebuild ran against fred.stlouisfed.org on
+  25 Dec 2026 (50 annual rows, 1975 to 2024), but the FRED Services Terms of
+  Use (https://fred.stlouisfed.org/legal/, read 25 Dec 2026) bar copying,
+  distributing or incorporating FRED Content, data and compilations
+  included, in another database without the Bank's written permission, so
+  FRED output is not established as redistributable here. Tables come from
+  the original publishers (BLS for CPI-U, FHFA for the house price index)
+  once their terms are read. Only complete calendar years are kept: FRED
+  holds no CPIAUCSL value for October 2025, so a 2025 CPI annual mean is
+  not established.
 asset_classes:
   - asset_class: us_residential_real_estate
     description: US house prices, FHFA all-transactions index via FRED
