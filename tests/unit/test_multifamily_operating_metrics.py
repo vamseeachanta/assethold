@@ -132,3 +132,10 @@ def test_operating_summary_of_the_bundled_example():
         100 * project["NOI"]["amount"][0] / project["entry"]["Purchase_Price"]
     )
     assert len(summary["expense_ratio_percent"]) == project["hold_years"] + 1
+
+
+def test_multifamily_package_docstring_explains_purpose_and_usage():
+    import assethold.modules.multifamily as package
+
+    assert "operating_metrics" in package.__doc__
+    assert "python -m assethold.modules.multifamily" in package.__doc__
