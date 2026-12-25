@@ -4,6 +4,7 @@
 # Standard library imports
 import logging
 import os
+from typing import Any
 
 # Third party imports
 import pandas as pd
@@ -11,17 +12,17 @@ import pandas as pd
 
 class InvestmentValue:
 
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def router(self, cfg, daily_data):
+    def router(self, cfg: dict[str, Any], daily_data: pd.DataFrame) -> dict[str, Any]:
 
         daily_data = self.single_investment(cfg, daily_data)
         daily_data = self.multiple_investment(daily_data)
 
         return cfg
 
-    def single_investment(self, cfg, prices_data):
+    def single_investment(self, cfg: dict[str, Any], prices_data: pd.DataFrame) -> pd.DataFrame:
 
         prices_data = prices_data.copy()
         single_investment_cfg = cfg['investment_settings']
@@ -53,7 +54,7 @@ class InvestmentValue:
 
         return prices_data
 
-    def multiple_investment(self, prices_data):
+    def multiple_investment(self, prices_data: pd.DataFrame) -> pd.DataFrame:
 
         prices_data['Date'] = pd.to_datetime(prices_data['Date'])
         prices_data.set_index('Date', inplace=True)
@@ -82,7 +83,8 @@ class InvestmentValue:
 
         return monthly_returns_df
 
-    def calculate_interest(self, cfg, prices_data, total_investment):
+    def calculate_interest(self, cfg: dict[str, Any], prices_data: pd.DataFrame,
+                           total_investment: float) -> tuple[float, float]:
         """
         Simple and compound interest based on cumulative investment.
         """
@@ -98,12 +100,12 @@ class InvestmentValue:
 
         return simple_interest, compound_interest
 
-    def save_results(self, cfg, prices_data, file_name):
+    def save_results(self, cfg: dict[str, Any], prices_data: pd.DataFrame, file_name: str) -> None:
         if 'Analysis' not in cfg or 'analysis_root_folder' not in cfg.get('Analysis', {}):
             logging.warning("Skipping save_results: 'Analysis.analysis_root_folder' not configured")
             return
         csv_path = os.path.join(cfg['Analysis']['analysis_root_folder'], file_name)
         prices_data.to_csv(csv_path, index=False)
 
-    def save_results_df(self, df, file_name):
+    def save_results_df(self, df: pd.DataFrame, file_name: str) -> None:
         logging.info(f"Multiple investment results computed: {file_name}")

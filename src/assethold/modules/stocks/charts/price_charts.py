@@ -5,6 +5,7 @@ JSON strings of plotly figure dicts for consumption by frontend components.
 """
 
 import json
+from typing import Any
 
 import plotly.graph_objects as go
 
@@ -13,7 +14,7 @@ class PriceCharts:
     """Price timeline and volume indicator charts."""
 
     @staticmethod
-    def create_price_chart(cfg):
+    def create_price_chart(cfg: dict[str, Any]) -> str:
         """Price line chart with 50/150/200-day moving averages.
 
         Args:
@@ -24,7 +25,7 @@ class PriceCharts:
         Returns:
             JSON string of the plotly figure dict.
         """
-        df = cfg.get("ta", None)
+        df: Any = cfg.get("ta", None)
         ticker = cfg["ticker"]
 
         fig = go.Figure()
@@ -50,7 +51,7 @@ class PriceCharts:
         return json.dumps(fig.to_dict())
 
     @staticmethod
-    def create_volume_on_balance(cfg):
+    def create_volume_on_balance(cfg: dict[str, Any]) -> str:
         """On-balance volume line chart.
 
         Args:
@@ -60,7 +61,7 @@ class PriceCharts:
         Returns:
             JSON string of the plotly figure dict.
         """
-        df = cfg.get("ta", None)
+        df: Any = cfg.get("ta", None)
         ticker = cfg["ticker"]
 
         fig = go.Figure()
@@ -80,7 +81,7 @@ class PriceCharts:
         return json.dumps(fig.to_dict())
 
     @staticmethod
-    def create_ob_volume_chart(cfg):
+    def create_ob_volume_chart(cfg: dict[str, Any]) -> str:
         """On-balance volume chart (alternative entry point).
 
         Args:
@@ -90,7 +91,7 @@ class PriceCharts:
         Returns:
             JSON string of the plotly figure dict.
         """
-        df = cfg.get("ta", None)
+        df: Any = cfg.get("ta", None)
         ticker = cfg["ticker"]
 
         fig = go.Figure()
@@ -110,7 +111,7 @@ class PriceCharts:
         return json.dumps(fig.to_dict())
 
     @staticmethod
-    def create_volume_all_chart(cfg):
+    def create_volume_all_chart(cfg: dict[str, Any]) -> str:
         """Combined volume indicators: EoM, EoM SMA, VWAP.
 
         Args:
@@ -120,7 +121,7 @@ class PriceCharts:
         Returns:
             JSON string of the plotly figure dict.
         """
-        df = cfg.get("ta", None)
+        df: Any = cfg.get("ta", None)
         ticker = cfg["ticker"]
 
         fig = go.Figure()
