@@ -40,7 +40,9 @@ def _get_extended_calendar() -> Any:
     return _EXTENDED_CALENDAR
 
 
-def _window(start_date, end_date, include_extended: bool, bell_buffer_minutes: int) -> pd.DataFrame:
+def _window(
+    start_date: Any, end_date: Any, include_extended: bool, bell_buffer_minutes: int
+) -> pd.DataFrame:
     """Schedule with 'open' and 'close' columns for the chosen window, buffer applied."""
     if isinstance(bell_buffer_minutes, bool) or not isinstance(bell_buffer_minutes, int):
         raise ValueError(f"bell_buffer_minutes must be an int, got {bell_buffer_minutes!r}")
