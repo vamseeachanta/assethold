@@ -116,7 +116,7 @@ scraping = [
 "Documentation" = "https://github.com/vamseeachanta/assethold#readme"
 
 [project.scripts]
-assethold = "assethold.main:main"
+assethold = "assethold.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

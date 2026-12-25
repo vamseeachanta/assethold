@@ -12,3 +12,23 @@ def test_python_m_entrypoint_passes_inputfile_to_engine(monkeypatch):
         main_module.main()
 
     mock_engine.assert_called_once_with("input.yml")
+
+
+def test_console_script_target_resolves_to_the_module_entrypoint():
+    """``[project.scripts] assethold`` must name an importable callable (#75).
+
+    It pointed at ``assethold.main:main``; there is no ``assethold.main``
+    module, so the installed ``assethold`` command failed with an ImportError.
+    """
+    import importlib
+    import tomllib
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
+    module_name, _, attr = scripts["assethold"].partition(":")
+    target = getattr(importlib.import_module(module_name), attr)
+
+    from assethold import __main__ as main_module
+
+    assert target is main_module.main

@@ -74,6 +74,30 @@ def write_text(path: str, text: str) -> Path:
     return target
 
 
+# Screening verdict of a workflow run, written to its machine-readable summary (#75).
+SCREENING_STATUSES = ("PASS", "FLAG", "FAIL")
+
+
+def write_summary(path: str, *, screening_status: str, details: dict) -> Path:
+    """Write ``{"screening_status", "details", "generated_by"}`` as JSON and return the path.
+
+    ``screening_status`` must be one of ``SCREENING_STATUSES`` (else ``ValueError``)
+    and ``details`` a mapping (else ``TypeError``); nothing is written when either
+    is refused. The write goes through :func:`write_json`, so the embed
+    ``output_root`` rebase and the LF-only bytes apply.
+    """
+    if screening_status not in SCREENING_STATUSES:
+        raise ValueError(
+            f"screening_status must be one of {SCREENING_STATUSES}, got {screening_status!r}"
+        )
+    if not isinstance(details, dict):
+        raise TypeError(f"details must be a mapping, got {type(details).__name__}")
+    return write_json(
+        path,
+        {"screening_status": screening_status, "details": details, "generated_by": "assethold"},
+    )
+
+
 def to_plain_data(value: Any) -> Any:
     if is_dataclass(value):
         # is_dataclass also accepts dataclass types; asdict raises TypeError on those, as before.
