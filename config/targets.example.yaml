@@ -1,0 +1,40 @@
+# SYNTHETIC example targets - every value below is invented for illustration.
+# It describes no real portfolio. Copy it to private storage, edit it, and point
+# ASSETHOLD_TARGETS_CONFIG at your copy (or save it as config/targets.yaml, which
+# is gitignored). Used by the portfolio allocation monitor and daily report.
+
+target_allocation:
+  VOO: 0.60
+  MSFT: 0.20
+  XOM: 0.10
+  OLDCO: 0.05
+  CASH: 0.05
+
+new_money_split:
+  VOO: 0.70
+  MSFT: 0.30
+
+trim_rules:
+  threshold_pct: 5.0
+  require_profitable: true
+  prefer_long_term_gains: true
+
+dca_cadence:
+  VOO:
+    interval_days: 7
+    lot_size_usd: 1000
+  MSFT:
+    interval_days: 14
+    lot_size_usd: 1000
+
+cash_reserve_pct: 0.05
+
+money_market_symbols:
+  - SPAXX
+  - FDRXX
+  - FCASH
+
+legacy_positions:
+  OLDCO:
+    action: reduce
+    exit_above: 5.00

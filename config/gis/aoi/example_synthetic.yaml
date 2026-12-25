@@ -1,0 +1,48 @@
+# SYNTHETIC example AOI - for tests and as a template only.
+#
+# The point and box below are arbitrary round numbers in central India. They
+# do not describe a property, a parcel, a village of interest or anyone's land.
+# Copy this file into your own private storage, put your own area in it and pass
+# it with --aoi. Keep real AOIs, rosters and deeds out of this public repository.
+
+name: example_synthetic
+label: "SYNTHETIC example area (not a real site)"
+country: IN
+state: Example State
+district: Example District
+
+centre:
+  lat: 20.0123456
+  lon: 78.0456789
+  source: "synthetic"
+
+bbox:
+  min_lat: 19.990
+  min_lon: 78.020
+  max_lat: 20.035
+  max_lon: 78.070
+
+boundary_polygon_available: false
+
+basemap:
+  # ESRI World Imagery - free to use, attribution required.
+  source: esri_world_imagery
+  attribution: "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+  zoom_levels:
+    - 16
+    - 17
+    - 18
+
+osm:
+  overpass_endpoint: "https://overpass-api.de/api/interpreter"
+  feature_classes:
+    - place
+    - boundary
+    - landuse
+    - highway
+    - waterway
+    - natural=water
+    - building
+
+# Outputs are written here; data/gis/ is for your own runs and is gitignored.
+output_dir: "data/gis/example_synthetic"
