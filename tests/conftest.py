@@ -282,20 +282,31 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "live_data: mark test as requiring live market data")
 
 
-def pytest_collection_modifyitems(config, items):
-    """Modify test collection to add markers based on test location."""
-    for item in items:
-        if "unit" in str(item.fspath):
-            item.add_marker(pytest.mark.unit)
-        elif "integration" in str(item.fspath):
-            item.add_marker(pytest.mark.integration)
-        elif "e2e" in str(item.fspath):
-            item.add_marker(pytest.mark.e2e)
-            item.add_marker(pytest.mark.slow)
+_LOCATION_MARKERS = {
+    "unit": ("unit",),
+    "integration": ("integration",),
+    "e2e": ("e2e", "slow"),
+}
 
-        if "financial" in item.name.lower() or "portfolio" in item.name.lower():
-            item.add_marker(pytest.mark.financial)
-        if "scraping" in item.name.lower() or "scrape" in item.name.lower():
-            item.add_marker(pytest.mark.scraping)
-        if "dashboard" in item.name.lower() or "dash" in item.name.lower():
-            item.add_marker(pytest.mark.dashboard)
+
+def pytest_collection_modifyitems(config, items):
+    """Add location markers from the test's top directory under ``tests/``.
+
+    ``tests/unit/`` gives ``unit``, ``tests/integration/`` gives
+    ``integration`` and ``tests/e2e/`` gives ``e2e`` and ``slow``. Only the
+    path below the repository root counts, so a checkout folder or a module
+    whose name contains "unit" sets nothing.
+
+    Subject markers (``financial``, ``scraping``, ``dashboard``) are not
+    inferred from test names: a module sets them with ``pytestmark`` (#37).
+    """
+    root = Path(config.rootpath)
+    for item in items:
+        try:
+            parts = Path(item.path).relative_to(root).parts
+        except ValueError:
+            continue
+        if len(parts) < 2 or parts[0] != "tests":
+            continue
+        for name in _LOCATION_MARKERS.get(parts[1], ()):
+            item.add_marker(getattr(pytest.mark, name))
