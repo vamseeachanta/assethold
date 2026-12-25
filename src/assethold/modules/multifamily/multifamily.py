@@ -37,11 +37,18 @@ def run_analysis(config_filenames: list[str] = []) -> None:
         print("Error: No valid input files are provided")
 
 
-'''
-TODO 
-a/ Increase LP incentive brackets further
-b/ Add more breakdown to expenses, renovations, etc.
-c/ Automate market research numbers using python tools
-d/ Include Class A and B shares if amount is significantly high
-e/ Implement sensitivity analysis for financial stress tests
-'''
+# Status of the five extensions listed in issue #18 (old private list a to e).
+#
+# a. Tiered LP incentive brackets: ``waterfall_tiers`` under finance.equity,
+#    in `src/assethold/modules/multifamily/multifamily_analysis.py`; tests in
+#    `tests/unit/test_multifamily_waterfall_tiers.py`.
+# b. Expense breakdown with a growth rate per category: ``growth_rate`` on an
+#    expense category, example `src/assethold/modules/multifamily/multifamily_2_per_category_growth.yaml`.
+# c. Market research numbers from a data source: not implemented; the choice
+#    of source is an owner decision (issue #18).
+# d. Class A and Class B LP shares: ``share_classes`` under
+#    finance.equity.limited_partner; tests in
+#    `tests/unit/test_multifamily_share_classes.py`.
+# e. Financial stress tests over the ``sensitivity`` arrays:
+#    `src/assethold/modules/multifamily/multifamily_stress.py`; tests in
+#    `tests/unit/test_multifamily_stress.py`.
