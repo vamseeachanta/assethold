@@ -250,3 +250,64 @@ def test_smoke_cached_csv():
 def test_load_missing_ticker_raises():
     with pytest.raises(FileNotFoundError):
         load_cached_prices("NO_SUCH_TICKER_XYZ", cache_dir=CACHE_DIR)
+
+
+# ---------------------------------------------------------------------------
+# Moving-block bootstrap (#13: sample blocks to keep autocorrelation)
+# ---------------------------------------------------------------------------
+
+def _step_returns(paths):
+    return paths[:, 1:] / paths[:, :-1] - 1.0
+
+
+def test_block_bootstrap_paths_are_contiguous_history_blocks():
+    history = 0.001 * np.arange(1, 41)  # SYNTHETIC, 40 distinct daily returns
+    paths = simulate_paths(history, horizon_days=25, n_paths=30, model="block_bootstrap",
+                           block_length=10, seed=3)
+    steps = _step_returns(paths)
+    for row in steps:
+        for start in range(0, 25, 10):
+            block = row[start:start + 10]
+            first = int(np.argmin(np.abs(history - block[0])))
+            np.testing.assert_allclose(block, history[first:first + block.size], atol=1e-12)
+
+
+def test_block_bootstrap_keeps_lag_one_autocorrelation():
+    # SYNTHETIC regimes: 20 days at +1 %, then 20 days at -1 %, repeated.
+    history = np.tile(np.r_[np.full(20, 0.01), np.full(20, -0.01)], 10)
+
+    def lag1(x):
+        return float(np.mean([np.corrcoef(r[:-1], r[1:])[0, 1] for r in x]))
+
+    blocks = _step_returns(simulate_paths(history, 120, n_paths=200, model="block_bootstrap",
+                                          block_length=40, seed=1))
+    iid = _step_returns(simulate_paths(history, 120, n_paths=200, model="bootstrap", seed=1))
+    assert lag1(blocks) > 0.8
+    assert abs(lag1(iid)) < 0.1
+
+
+def test_block_bootstrap_seed_reproducible(synthetic_returns):
+    a = simulate_paths(synthetic_returns, 63, n_paths=50, model="block_bootstrap", block_length=21, seed=5)
+    b = simulate_paths(synthetic_returns, 63, n_paths=50, model="block_bootstrap", block_length=21, seed=5)
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({"model": "block_bootstrap"}, "block_length is required"),
+    ({"model": "block_bootstrap", "block_length": 0}, "block_length must be >= 1"),
+    ({"model": "block_bootstrap", "block_length": 253}, "exceeds the 252 historical"),
+    ({"model": "gbm", "block_length": 21}, "only applies to model 'block_bootstrap'"),
+    ({"model": "bootstrap", "block_length": 21}, "only applies to model 'block_bootstrap'"),
+])
+def test_block_length_is_checked(synthetic_returns, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        simulate_paths(synthetic_returns, 63, n_paths=10, seed=0, **kwargs)
+
+
+def test_project_horizons_passes_block_length(synthetic_returns):
+    out = project_horizons(synthetic_returns, start_value=100.0, horizons={"3-month": 63, "1-year": 252},
+                           n_paths=200, model="block_bootstrap", block_length=126, seed=2)
+    for label, res in out.items():
+        assert res.model == "block_bootstrap"
+        assert res.meta["block_length"] == 126
+        assert res.terminal[10.0] < res.terminal[50.0] < res.terminal[90.0]

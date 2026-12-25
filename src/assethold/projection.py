@@ -16,6 +16,12 @@ Two simulation models are supported:
 * ``"bootstrap"`` -- Historical bootstrap.  Resamples observed daily
   simple returns with replacement.  Non-parametric; preserves fat tails
   and skew of the empirical distribution.
+* ``"block_bootstrap"`` -- Moving-block bootstrap (Kunsch, 1989, Annals
+  of Statistics 17(3), 1217-1241).  Resamples contiguous blocks of
+  ``block_length`` observed daily returns, so the serial dependence
+  (autocorrelation, volatility clustering) inside a block is kept.
+  ``block_length`` has no default; the caller chooses it (for example
+  126 trading days for 6-month blocks).
 
 All randomness flows through an explicit ``numpy`` ``Generator`` seeded
 by the ``seed`` argument, so results are deterministic for a given seed.
@@ -94,7 +100,7 @@ class ProjectionResult:
         2-D array (n_sample_paths x horizon_days+1) of individual
         simulated trajectories for plotting translucent MC lines.
     model:
-        Simulation model used ("gbm" or "bootstrap").
+        Simulation model used ("gbm", "bootstrap" or "block_bootstrap").
     seed:
         Seed used for the RNG (None if unseeded).
     """
@@ -205,6 +211,7 @@ def simulate_paths(
     model: str = "gbm",
     seed: Optional[int] = None,
     start_value: float = 1.0,
+    block_length: Optional[int] = None,
 ) -> np.ndarray:
     """Simulate Monte Carlo value paths from historical daily returns.
 
@@ -219,11 +226,17 @@ def simulate_paths(
     model:
         ``"gbm"`` -- normal log-return shocks with drift mu and vol sigma
         estimated from the history. ``"bootstrap"`` -- resample observed
-        simple returns with replacement.
+        simple returns with replacement. ``"block_bootstrap"`` -- resample
+        contiguous blocks of ``block_length`` observed simple returns
+        (moving-block bootstrap) and join them, cut to ``horizon_days``.
     seed:
         RNG seed for reproducibility.
     start_value:
         Value at t=0 (column 0 of the output equals this exactly).
+    block_length:
+        Trading days per block for ``"block_bootstrap"`` (required there,
+        1 <= block_length <= number of finite observations). Refused for
+        the other models.
 
     Returns
     -------
@@ -241,6 +254,9 @@ def simulate_paths(
     if r.size == 0:
         raise ValueError("historical_returns has no finite observations")
 
+    if block_length is not None and model != "block_bootstrap":
+        raise ValueError("block_length only applies to model 'block_bootstrap'")
+
     rng = np.random.default_rng(seed)
 
     if model == "gbm":
@@ -254,8 +270,24 @@ def simulate_paths(
     elif model == "bootstrap":
         sampled = rng.choice(r, size=(n_paths, horizon_days), replace=True)
         step_growth = 1.0 + sampled
+    elif model == "block_bootstrap":
+        if block_length is None:
+            raise ValueError("block_length is required for model 'block_bootstrap'")
+        block_length = int(block_length)
+        if block_length < 1:
+            raise ValueError("block_length must be >= 1")
+        if block_length > r.size:
+            raise ValueError(
+                f"block_length {block_length} exceeds the {r.size} historical observations"
+            )
+        n_blocks = -(-horizon_days // block_length)  # ceiling division
+        starts = rng.integers(0, r.size - block_length + 1, size=(n_paths, n_blocks))
+        index = (starts[:, :, None] + np.arange(block_length)).reshape(n_paths, -1)
+        step_growth = 1.0 + r[index[:, :horizon_days]]
     else:
-        raise ValueError(f"unknown model {model!r}; use 'gbm' or 'bootstrap'")
+        raise ValueError(
+            f"unknown model {model!r}; use 'gbm', 'bootstrap' or 'block_bootstrap'"
+        )
 
     cum = np.cumprod(step_growth, axis=1)
     paths = np.empty((n_paths, horizon_days + 1), dtype=float)
@@ -277,6 +309,7 @@ def project_value(
     model: str = "gbm",
     seed: Optional[int] = None,
     n_sample_paths: int = 50,
+    block_length: Optional[int] = None,
 ) -> ProjectionResult:
     """Project future value with percentile bands over one horizon.
 
@@ -293,6 +326,7 @@ def project_value(
         model=model,
         seed=seed,
         start_value=start_value,
+        block_length=block_length,
     )
 
     # Percentile across paths at every step -> shape (len(pcts), steps).
@@ -314,7 +348,7 @@ def project_value(
         sample_paths=sample_paths,
         model=model,
         seed=seed,
-        meta={"n_paths": int(n_paths)},
+        meta={"n_paths": int(n_paths), "block_length": block_length},
     )
 
 
@@ -326,6 +360,7 @@ def project_horizons(
     percentiles: Sequence[float] = DEFAULT_PERCENTILES,
     model: str = "gbm",
     seed: Optional[int] = None,
+    block_length: Optional[int] = None,
 ) -> dict[str, ProjectionResult]:
     """Project across several named horizons (issue #28 outlook table).
 
@@ -343,6 +378,7 @@ def project_horizons(
             percentiles=percentiles,
             model=model,
             seed=seed,
+            block_length=block_length,
         )
     return out
 
