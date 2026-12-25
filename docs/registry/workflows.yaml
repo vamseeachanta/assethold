@@ -38,6 +38,7 @@ workflows:
     outputs:
       - examples/workflows/risk-metrics/outputs/metrics.csv
       - examples/workflows/risk-metrics/outputs/report.txt
+      - examples/workflows/risk-metrics/outputs/summary.json
     test: uv run python -m assethold examples/workflows/risk-metrics/input.yml
     runtime: uv-python
   - id: dividend-forecast-offline

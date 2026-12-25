@@ -14,3 +14,4 @@ risk_metrics:
   outputs:
     metrics_csv: examples/workflows/risk-metrics/outputs/metrics.csv
     report_txt: examples/workflows/risk-metrics/outputs/report.txt
+    summary_json: examples/workflows/risk-metrics/outputs/summary.json
