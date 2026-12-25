@@ -70,4 +70,4 @@ def test_summary_path_is_recorded_and_can_be_declared(tmp_path):
     cfg["risk_metrics"]["outputs"]["summary_json"] = str(target)
     result = RiskMetricsWorkflow().router(cfg)
     assert target.is_file()
-    assert str(target) in json.dumps(result, default=str)
+    assert str(target) in result["outputs"]["risk_metrics"]
