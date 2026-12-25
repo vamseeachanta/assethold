@@ -37,18 +37,18 @@ def run_analysis(config_filenames: list[str] = []) -> None:
         print("Error: No valid input files are provided")
 
 
-# Status of the five extensions listed in issue #18 (old private TODO a to e).
+# Status of the five extensions listed in issue #18 (old private list a to e).
 #
 # a. Tiered LP incentive brackets: ``waterfall_tiers`` under finance.equity,
 #    in `src/assethold/modules/multifamily/multifamily_analysis.py`; tests in
-#    `tests/modules/multifamily/test_multifamily_waterfall_tiers.py`.
+#    `tests/unit/test_multifamily_waterfall_tiers.py`.
 # b. Expense breakdown with a growth rate per category: ``growth_rate`` on an
 #    expense category, example `src/assethold/modules/multifamily/multifamily_2_per_category_growth.yaml`.
 # c. Market research numbers from a data source: not implemented; the choice
 #    of source is an owner decision (issue #18).
 # d. Class A and Class B LP shares: ``share_classes`` under
 #    finance.equity.limited_partner; tests in
-#    `tests/modules/multifamily/test_multifamily_share_classes.py`.
+#    `tests/unit/test_multifamily_share_classes.py`.
 # e. Financial stress tests over the ``sensitivity`` arrays:
 #    `src/assethold/modules/multifamily/multifamily_stress.py`; tests in
-#    `tests/modules/multifamily/test_multifamily_stress.py`.
+#    `tests/unit/test_multifamily_stress.py`.
