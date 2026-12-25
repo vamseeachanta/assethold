@@ -2,6 +2,15 @@
 
 assethold analyses long-term holdings in US equities and real estate. It gives a daily Build, Hold or Trim signal for each position, screens fundamentals, measures portfolio return and risk, and values property.
 
+## Objective
+
+Asset classes in real terms (true value, 10-year projections including the policy-normalised case, marginal steps for holders) from free public data, ending as Deckhand tools (issues #42 to #45).
+
+- Serves: More useful MCP tools; Private stays private
+- Measure: Asset tools live; data sources all free and public.
+- Ecosystem objective: watch real-world work, help with the Deckhand MCP, reach people, do the work, offer paid support, and improve every cycle.
+- Seamless rule: each repository states what it hands to the next layer and one measure. Work that moves neither this repository's measure nor an ecosystem objective's measure waits.
+
 ## No personal data in this repository
 
 This repository holds code, documentation and synthetic or public example data only. It contains no real holdings, accounts, statements, tax records, property addresses, parcels, coordinates, valuations, names or contact details. Every example and test fixture is synthetic and says so. You bring your own data: keep it outside the repository and point the tools at it.
