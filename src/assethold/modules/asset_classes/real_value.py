@@ -22,15 +22,16 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping, Optional, Protocol, Tuple
+from typing import Any, Protocol
 
 import pandas as pd
 
 
 class SeriesSource(Protocol):
     def get_series(
-        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+        self, series_id: str, start: str | None = None, end: str | None = None
     ) -> pd.Series: ...
 
 
@@ -78,7 +79,7 @@ def to_annual(s: pd.Series, how: str = "last") -> pd.Series:
 
 
 def deflate(
-    nominal: pd.Series, cpi: pd.Series, base_date: Optional[str] = None
+    nominal: pd.Series, cpi: pd.Series, base_date: str | None = None
 ) -> pd.Series:
     """Express ``nominal`` in money of ``base_date`` (default: its last date)."""
     nominal = _check_series(nominal, "nominal")
@@ -99,7 +100,7 @@ def deflate(
 
 
 def chain_returns(
-    returns: pd.Series, base: float = 100.0, base_date: Optional[str] = None
+    returns: pd.Series, base: float = 100.0, base_date: str | None = None
 ) -> pd.Series:
     """Chain period returns (fractions) into an index starting at ``base``.
 
@@ -121,7 +122,7 @@ def chain_returns(
 
 
 def chain_total_return_index(
-    price: pd.Series, income: Optional[pd.Series] = None, base: float = 100.0
+    price: pd.Series, income: pd.Series | None = None, base: float = 100.0
 ) -> pd.Series:
     """Total-return index from a price level and the income paid in each period."""
     price = _check_series(price, "price")
@@ -145,7 +146,7 @@ def chain_total_return_index(
 def real_total_return_index(
     price: pd.Series,
     cpi: pd.Series,
-    income: Optional[pd.Series] = None,
+    income: pd.Series | None = None,
     base: float = 100.0,
 ) -> pd.Series:
     """Real total-return index, ``base`` at the first date, in first-date money."""
@@ -183,7 +184,10 @@ def validate_sidecar(sidecar: Mapping[str, Any]) -> None:
         _fail(f"frequency must be one of {sorted(_FREQUENCIES)}")
     if not isinstance(sidecar["income_included"], bool):
         _fail("income_included must be true or false")
-    if not sidecar["income_included"] and not str(sidecar.get("income_note", "")).strip():
+    if (
+        not sidecar["income_included"]
+        and not str(sidecar.get("income_note", "")).strip()
+    ):
         _fail("income_note must say why income is not included")
     series = sidecar["series"]
     if not isinstance(series, list) or not series:
@@ -191,13 +195,16 @@ def validate_sidecar(sidecar: Mapping[str, Any]) -> None:
     for i, entry in enumerate(series):
         _check_series_entry(entry, f"series[{i}]")
     deflator = sidecar["deflator"]
-    if not isinstance(deflator, Mapping) or not str(deflator.get("series_id", "")).strip():
+    if (
+        not isinstance(deflator, Mapping)
+        or not str(deflator.get("series_id", "")).strip()
+    ):
         _fail("deflator must name its series_id")
 
 
 def write_table(
     table: pd.DataFrame, sidecar: Mapping[str, Any], out_dir: Path | str, name: str
-) -> Tuple[Path, Path]:
+) -> tuple[Path, Path]:
     """Write ``<name>.csv`` and ``<name>.json``; nothing is written if invalid."""
     validate_sidecar(sidecar)
     if not re.match(r"^[a-z0-9_]+$", name):
@@ -214,7 +221,7 @@ def write_table(
     meta = dict(sidecar)
     meta.update(
         {
-            "rows": int(len(frame)),
+            "rows": len(frame),
             "first_date": frame.index[0],
             "last_date": frame.index[-1],
             "columns": ["date", *map(str, frame.columns)],
@@ -227,7 +234,9 @@ def write_table(
     return csv_path, json_path
 
 
-def _entry(spec: Mapping[str, Any], role: str, retrieval_date: str, licence: str) -> dict:
+def _entry(
+    spec: Mapping[str, Any], role: str, retrieval_date: str, licence: str
+) -> dict:
     return {
         "role": role,
         "series_id": spec["series_id"],
@@ -242,10 +251,10 @@ def build_asset_class(
     spec: Mapping[str, Any],
     provider: SeriesSource,
     retrieval_date: str,
-    start: Optional[str] = None,
-    end: Optional[str] = None,
+    start: str | None = None,
+    end: str | None = None,
     annual: bool = True,
-) -> Tuple[pd.DataFrame, dict]:
+) -> tuple[pd.DataFrame, dict]:
     """Fetch the price, income and CPI series of one asset class and build its table.
 
     ``spec`` keys: ``asset_class``, ``price`` and ``deflator`` (each with
@@ -257,7 +266,9 @@ def build_asset_class(
     price = provider.get_series(spec["price"]["series_id"], start, end)
     income_spec = spec.get("income")
     income = (
-        provider.get_series(income_spec["series_id"], start, end) if income_spec else None
+        provider.get_series(income_spec["series_id"], start, end)
+        if income_spec
+        else None
     )
     cpi = provider.get_series(spec["deflator"]["series_id"], start, end)
     if annual:
@@ -279,7 +290,11 @@ def build_asset_class(
         "method": (
             "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "
             "real_t = nominal_t * CPI_base / CPI_t, base = first date"
-            + ("; annual: last price of the year, income summed, CPI annual mean" if annual else "")
+            + (
+                "; annual: last price of the year, income summed, CPI annual mean"
+                if annual
+                else ""
+            )
         ),
         "income_included": bool(income_spec),
         "income_note": spec.get("income_note", ""),

@@ -170,7 +170,9 @@ def test_write_table_writes_csv_and_sidecar(tmp_path):
         {"nominal_index": [100.0, 110.0], "real_index": [100.0, 104.0]},
         index=pd.to_datetime(["2000-12-31", "2001-12-31"]),
     )
-    csv_path, json_path = rv.write_table(table, _sidecar(), tmp_path, "synthetic_equity")
+    csv_path, json_path = rv.write_table(
+        table, _sidecar(), tmp_path, "synthetic_equity"
+    )
     back = pd.read_csv(csv_path)
     assert list(back.columns) == ["date", "nominal_index", "real_index"]
     assert back["date"].tolist() == ["2000-12-31", "2001-12-31"]
@@ -209,10 +211,18 @@ def test_build_asset_class_from_provider():
     )
     spec = {
         "asset_class": "synthetic_equity",
-        "price": {"series_id": "PX", "source": "fixture", "url": "https://example.org/px"},
+        "price": {
+            "series_id": "PX",
+            "source": "fixture",
+            "url": "https://example.org/px",
+        },
         "income": None,
         "income_note": "price only; the source gives no income",
-        "deflator": {"series_id": "CPI", "source": "fixture", "url": "https://example.org/cpi"},
+        "deflator": {
+            "series_id": "CPI",
+            "source": "fixture",
+            "url": "https://example.org/cpi",
+        },
         "units": "real price index, base 100",
         "licence": "synthetic",
     }
@@ -236,6 +246,8 @@ def test_committed_spec_builds_with_fixture_provider():
         if entry.get("income"):
             ids.append(entry["income"]["series_id"])
         provider = _FixtureProvider({i: _annual([1.0, 2.0, 3.0]) for i in ids})
-        table, sidecar = rv.build_asset_class(entry, provider, retrieval_date="2026-12-25")
+        table, sidecar = rv.build_asset_class(
+            entry, provider, retrieval_date="2026-12-25"
+        )
         assert len(table) == 3
         rv.validate_sidecar(sidecar)
