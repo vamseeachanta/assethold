@@ -1,7 +1,7 @@
-# Issue #44 Decision Memo — `--render-charts` default dir (fail-loud vs default-dir)
+# Issue #23 (old private #44) Decision Memo — `--render-charts` default dir (fail-loud vs default-dir)
 
 **Date:** 2026-06-19
-**Issue:** [vamseeachanta/assethold#44](https://github.com/vamseeachanta/assethold/issues/44)
+**Issue:** [vamseeachanta/assethold#23](https://github.com/vamseeachanta/assethold/issues/23) (old private `#44`; public #44 is a different issue)
 **Source:** #39 plan §Open Questions bullet 2; implementation commit `fd0bc33`
 **Status:** Decision recorded — memo only, no behavior change applied
 **Companion plan:** `docs/plans/2026-05-05-issue-44-render-charts-default-dir.md`
@@ -91,7 +91,7 @@ contract. The work is to *cement* it and remove the "open question" status:
 
 1. **Tighten the help text** (so the contract is documented as intentional, not provisional):
    - `src/assethold/signals/watchlist_runner.py:133` — leave "Requires --charts-dir." (already
-     correct); optionally append "(no default output dir — see issue #44)".
+     correct); optionally append "(no default output dir — see issue #23)".
    - `src/assethold/signals/watchlist_runner.py:139` — leave "(required with --render-charts)."
 2. **Keep both guards unchanged**: the CLI guard at `:173-178` (`return 2`) and the constructor
    invariant at `:43-46` (`ValueError`). The two-layer defense (CLI message + library invariant) is
@@ -118,7 +118,7 @@ If/when the opt-in convenience path (§4) is built later, the *additive* changes
 - The recommended direction is the *reversible* one: a future opt-in default (Option B-as-opt-in) is
   purely additive and non-breaking. Had we shipped a silent default now, later tightening would have
   broken any script that relied on it — this memo avoids that trap.
-- Action item to close the issue: record this decision (done, this memo) and demote #44 from
+- Action item to close the issue: record this decision (done, this memo) and demote #23 from
   "open design question" to "resolved — fail-loud confirmed".
 
 ## 7. References

@@ -1,12 +1,12 @@
-# Issue #44 Plan — Decide --render-charts default dir (fail-loud vs ./dashboard-charts/)
+# Issue #23 (old private #44) Plan — Decide --render-charts default dir (fail-loud vs ./dashboard-charts/)
 
-**Issue:** [vamseeachanta/assethold#44](https://github.com/vamseeachanta/assethold/issues/44)
+**Issue:** [vamseeachanta/assethold#23](https://github.com/vamseeachanta/assethold/issues/23) (old private `#44`; public #44 is a different issue)
 **Tier:** T1 (single-site CLI ergonomics)
 **Date:** 2026-05-05
 
 ## Context
 
-Issue #44 is a deliberate design-decision tracker from #39's open questions. Current behavior: `--render-charts` requires explicit `--charts-dir PATH`; CLI exits 2 with stderr message if not. Two options on the table:
+Issue #23 (old private #44) is a deliberate design-decision tracker from #39's open questions. Current behavior: `--render-charts` requires explicit `--charts-dir PATH`; CLI exits 2 with stderr message if not. Two options on the table:
 - **Option A (current, fail-loud):** explicit `--charts-dir` required. No surprise file writes.
 - **Option B (default dir):** `--render-charts` without `--charts-dir` writes to `./dashboard-charts/` or `data/dashboards/<date>/`. Friendlier; risk of surprise file creation in CWD.
 
