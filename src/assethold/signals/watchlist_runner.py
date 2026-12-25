@@ -1,6 +1,6 @@
 """ABOUTME: Thin orchestrator that drives market-hours-aware signals across a watchlist.
 ABOUTME: Owns a single StockDataSource, runs TrendDetector+AlertEngine per ticker, and
-exposes a --intraday/--no-intraday/--lookback-days/--render-charts CLI."""
+exposes a --intraday/--no-intraday/--lookback-days/--render-charts/--insider-tracking CLI."""
 
 import argparse
 import logging
@@ -12,10 +12,60 @@ from typing import Any, Callable, Optional
 from assethold.signals import dashboard
 from assethold.signals.alert_engine import AlertEngine, AlertEvent
 from assethold.signals.data_sources import StockDataSource
+from assethold.signals.insider_tracker import InsiderTracker, parse_form4_xml
 from assethold.signals.trend_detector import TrendDetector
 from assethold.signals.watchlist import Watchlist
 
 logger = logging.getLogger(__name__)
+
+TransactionsSource = Callable[[str], list[dict[str, Any]]]
+
+
+def form4_directory_source(directory: Path | str) -> TransactionsSource:
+    """Transactions per ticker from Form 4 XML files held on disk.
+
+    Reads ``<directory>/<TICKER>/*.xml`` in name order with
+    :func:`parse_form4_xml`. A ticker without a folder has no transactions.
+    Fetching filings from SEC EDGAR is outside this function (#22).
+    """
+    root = Path(directory)
+
+    def source(ticker: str) -> list[dict[str, Any]]:
+        folder = root / ticker
+        if not folder.is_dir():
+            return []
+        transactions: list[dict[str, Any]] = []
+        for path in sorted(folder.glob("*.xml")):
+            transactions.extend(parse_form4_xml(path.read_text(encoding="utf-8")))
+        return transactions
+
+    return source
+
+
+def insider_flags_provider(
+    transactions_source: TransactionsSource,
+    *,
+    tracker: InsiderTracker | None = None,
+    std_threshold: float = 3.0,
+    cluster_threshold: int = 3,
+) -> Callable[[str], list[dict]]:
+    """Adapt :class:`InsiderTracker` to ``WatchlistRunner.insider_flags_provider``.
+
+    For a ticker the provider takes its transactions from ``transactions_source``,
+    builds the tracker DataFrame and returns the ``flags`` of
+    :meth:`InsiderTracker.analyze` (large transactions above
+    ``mean + std_threshold * std`` and days with at least ``cluster_threshold``
+    distinct buyers).
+    """
+    tracker = tracker or InsiderTracker()
+
+    def provider(ticker: str) -> list[dict]:
+        df = tracker.transactions_to_dataframe(transactions_source(ticker))
+        return tracker.analyze(
+            df, std_threshold=std_threshold, cluster_threshold=cluster_threshold
+        )["flags"]
+
+    return provider
 
 
 class WatchlistRunner:
@@ -137,6 +187,25 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output directory for rendered charts (required with --render-charts).",
     )
+    parser.add_argument(
+        "--insider-tracking",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Flag unusual insider activity from Form 4 filings held under "
+            "--form4-dir. --no-insider-tracking forces off even if the config "
+            "enables it (settings.insider_tracking)."
+        ),
+    )
+    parser.add_argument(
+        "--form4-dir",
+        type=str,
+        default=None,
+        help=(
+            "Folder of Form 4 XML files, one sub-folder per ticker "
+            "(overrides settings.insider_form4_dir)."
+        ),
+    )
     return parser
 
 
@@ -176,6 +245,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         return 2
 
+    if args.insider_tracking is not None:
+        insider_tracking = bool(args.insider_tracking)
+    else:
+        insider_tracking = bool(settings.get("insider_tracking", False))
+    provider = None
+    if insider_tracking:
+        form4_dir = args.form4_dir or settings.get("insider_form4_dir")
+        if not form4_dir:
+            print(
+                "--insider-tracking requires --form4-dir PATH "
+                "(or settings.insider_form4_dir)",
+                file=sys.stderr,
+            )
+            return 2
+        provider = insider_flags_provider(form4_directory_source(form4_dir))
+
     runner = WatchlistRunner(
         watchlist=watchlist,
         market_hours_aware=market_hours_aware,
@@ -190,6 +275,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         charts_output_dir=(
             Path(args.charts_dir) if args.charts_dir else None
         ),
+        insider_flags_provider=provider,
     )
     results = runner.run()
     _print_summary(results)
