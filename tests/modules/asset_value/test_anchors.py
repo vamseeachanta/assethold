@@ -235,3 +235,37 @@ def test_housing_user_cost_refuses_non_positive_cost():
         anchors.equilibrium_price_to_rent(**dict(HMS_ILLUSTRATION, expected_appreciation=0.09))
     with pytest.raises(ValueError, match="income_tax_rate"):
         anchors.housing_user_cost(**dict(HMS_ILLUSTRATION, income_tax_rate=1.2))
+
+
+# --- gold real price reversion (Erb and Harvey 2013) ------------------------
+# Source: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", Financial
+# Analysts Journal 69(4), Table 1, p. 16, and its notes: initial gold price
+# $1,665, March 2012 CPI 229, ending real price ratio (gold price/CPI) after 10
+# years, annualized return exp[ln(ending/initial)/10] - 1. At 0 % inflation
+# the nominal return equals the real return. Printed values are to 0.01 %;
+# the CPI level is printed rounded, hence the 0.01-point tolerance.
+
+ERB_HARVEY_TABLE_1 = [
+    # (ending real price ratio, return at 0 % inflation, return at 2 % inflation)
+    (12.2, 0.0532, 0.0742),
+    (7.2, -0.0009, 0.0190),
+    (3.2, -0.0788, -0.0603),
+    (1.2, -0.1648, -0.1481),
+    (0.2, -0.3018, -0.2879),
+]
+
+
+@pytest.mark.parametrize("ending, real_return, nominal_at_2pct", ERB_HARVEY_TABLE_1)
+def test_real_price_reversion_reproduces_erb_harvey_table_1(ending, real_return, nominal_at_2pct):
+    a = anchors.real_price_reversion(
+        nominal_price=1665.0,
+        cpi=229.0,
+        cpi_base=1.0,  # real price as the paper's ratio gold price/CPI
+        real_price_long_run_mean=ending,
+        carry_yield=0.0,
+        real_drift=0.0,
+    )
+    assert a.diagnostics["real_price"] == pytest.approx(1665.0 / 229.0)
+    r = projection.building_block_real_return(a.income_yield, a.real_growth, a.valuation_gap, 10)
+    assert r == pytest.approx(real_return, abs=1e-4)
+    assert (1.0 + r) * 1.02 - 1.0 == pytest.approx(nominal_at_2pct, abs=1e-4)
