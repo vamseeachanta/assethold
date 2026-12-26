@@ -585,6 +585,7 @@ def simulate_portfolio_paths(
     start_value: float = 1.0,
     rebalance: str = "none",
     min_observations: int = 2,
+    window_days: Optional[int] = None,
 ) -> dict[str, Any]:
     """Simulate correlated per-symbol paths and the portfolio value (issue #13).
 
@@ -602,11 +603,23 @@ def simulate_portfolio_paths(
     every day: ``V_t = V_{t-1} sum_i w_i g_i(t)``, the path a blended
     return series (:func:`portfolio_returns`) describes.
 
+    ``window_days`` is the regime-aware sampling of :func:`simulate_paths`
+    for several symbols: each path first draws one contiguous window of
+    ``window_days`` common dated rows, uniformly over the history, and takes
+    ``mu`` and ``S`` from that window only. The window is shared across the
+    symbols, so a crash reaches every symbol of the paths whose window holds
+    it, and none of the others. A one-row window has ``S = 0``. ``None``
+    (default) or a window as long as the common history samples the whole
+    history with the same draws. With one symbol and the same seed the paths
+    equal the windowed ``"gbm"`` paths of :func:`simulate_paths`.
+
     Returns a dict: ``paths`` (n_paths x horizon_days+1) portfolio values,
     ``symbol_growth`` (n_paths x horizon_days+1 x n_symbols) cumulative
     gross growth per symbol starting at 1, ``symbols``, ``weights``,
-    ``log_mean`` and ``log_covariance`` (daily), ``n_observations`` and
-    ``rebalance``.
+    ``log_mean`` and ``log_covariance`` (daily, of the whole common
+    history), ``n_observations``, ``rebalance``, ``window_days`` (``None``
+    when the whole history is sampled) and ``window_first`` (the first row of
+    each path's window in the common history, or ``None``).
     """
     if horizon_days < 1:
         raise ValueError("horizon_days must be >= 1")
@@ -637,11 +650,28 @@ def simulate_portfolio_paths(
     log_r = np.log1p(frame.values.astype(float))
     mu = log_r.mean(axis=0)
     cov = np.atleast_2d(np.cov(log_r, rowvar=False, ddof=1))
-    factor = _psd_factor(cov)
+    window = _check_window(window_days, len(frame))
 
     rng = np.random.default_rng(seed)
-    z = rng.standard_normal(size=(n_paths, horizon_days, len(symbols)))
-    step_log = mu + z @ factor.T                     # (n_paths, horizon_days, n_symbols)
+    first = None
+    if window is None:
+        factor = _psd_factor(cov)
+        z = rng.standard_normal(size=(n_paths, horizon_days, len(symbols)))
+        step_log = mu + z @ factor.T                 # (n_paths, horizon_days, n_symbols)
+    else:
+        # One window start per path, shared by every symbol (same draw order
+        # as the windowed "gbm" model of simulate_paths).
+        first = rng.integers(0, len(frame) - window + 1, size=n_paths)
+        windows = log_r[first[:, None] + np.arange(window)]   # (n_paths, window, n_symbols)
+        w_mu = windows.mean(axis=1)
+        centred = windows - w_mu[:, None, :]
+        if window > 1:
+            w_cov = np.einsum("pti,ptj->pij", centred, centred) / (window - 1)
+        else:
+            w_cov = np.zeros((n_paths, len(symbols), len(symbols)))
+        factors = np.stack([_psd_factor(c) for c in w_cov])
+        z = rng.standard_normal(size=(n_paths, horizon_days, len(symbols)))
+        step_log = w_mu[:, None, :] + z @ factors.transpose(0, 2, 1)
 
     symbol_growth = np.ones((n_paths, horizon_days + 1, len(symbols)))
     symbol_growth[:, 1:, :] = np.exp(np.cumsum(step_log, axis=1))
@@ -662,6 +692,8 @@ def simulate_portfolio_paths(
         "log_covariance": cov,
         "n_observations": int(len(frame)),
         "rebalance": rebalance,
+        "window_days": window,
+        "window_first": first,
     }
 
 
@@ -675,6 +707,7 @@ def project_portfolio_value(
     seed: Optional[int] = None,
     n_sample_paths: int = 50,
     rebalance: str = "none",
+    window_days: Optional[int] = None,
 ) -> ProjectionResult:
     """Percentile bands of a multi-symbol portfolio from correlated paths.
 
@@ -686,7 +719,7 @@ def project_portfolio_value(
     pcts = tuple(float(p) for p in percentiles)
     sim = simulate_portfolio_paths(
         returns_by_symbol, horizon_days=horizon_days, n_paths=n_paths, weights=weights,
-        seed=seed, start_value=start_value, rebalance=rebalance,
+        seed=seed, start_value=start_value, rebalance=rebalance, window_days=window_days,
     )
     paths = sim["paths"]
     band_matrix = np.percentile(paths, pcts, axis=0)
@@ -706,6 +739,7 @@ def project_portfolio_value(
             "weights": sim["weights"],
             "rebalance": rebalance,
             "n_observations": sim["n_observations"],
+            "window_days": sim["window_days"],
             "block_length": None,
             "contribution": 0.0,
             "contribution_every_days": None,
