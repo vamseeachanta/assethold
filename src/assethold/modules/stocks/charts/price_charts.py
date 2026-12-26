@@ -4,7 +4,6 @@ Migrated from legacy stock_charts.py. All methods are static and return
 JSON strings of plotly figure dicts for consumption by frontend components.
 """
 
-import json
 from typing import Any
 
 import plotly.graph_objects as go
@@ -48,7 +47,8 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return json.dumps(fig.to_dict())
+        figure_json: str = fig.to_json()
+        return figure_json
 
     @staticmethod
     def create_volume_on_balance(cfg: dict[str, Any]) -> str:
@@ -78,7 +78,8 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return json.dumps(fig.to_dict())
+        figure_json: str = fig.to_json()
+        return figure_json
 
     @staticmethod
     def create_ob_volume_chart(cfg: dict[str, Any]) -> str:
@@ -108,7 +109,8 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return json.dumps(fig.to_dict())
+        figure_json: str = fig.to_json()
+        return figure_json
 
     @staticmethod
     def create_volume_all_chart(cfg: dict[str, Any]) -> str:
@@ -146,4 +148,5 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return json.dumps(fig.to_dict())
+        figure_json: str = fig.to_json()
+        return figure_json
