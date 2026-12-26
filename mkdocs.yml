@@ -41,6 +41,7 @@ plugins:
 nav:
   - Home: index.md
   - Architecture: architecture.md
+  - Contributing: contributing.md
   - API Reference:
       - Overview: api/index.md
       - daily_strategy: api/daily_strategy.md
