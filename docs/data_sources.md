@@ -19,7 +19,9 @@ FRED was read on 25 Dec 2026: its terms pages, the four series pages and the fou
 | CPI and other inflation series | FRED (publisher BLS, CPI-U, series `CPIAUCSL`) | `FredSeriesProvider` | `https://fred.stlouisfed.org/graph/fredgraph.csv?id=<series>` | FRED terms, see below | none published; see below | monthly, Jan 1947 to Nov 2026, 959 rows; October 2025 is blank |
 | Interest rates | Federal Reserve Board H.15, the original publisher (Treasury constant maturities, daily, e.g. 10-year `RIFLGFCY10_N.B`) | `FedH15SeriesProvider` | `https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&filetype=csv&label=include&layout=seriescolumn` (plus empty `lastobs`, `from`, `to`) | public domain unless otherwise indicated; see below | none published | 10-year daily, 2 Jan 1962 to 22 Dec 2026, 16 951 rows, 723 of them `ND`; 3-month from 1 Sep 1981; 1-month from 2001 |
 | Interest rates (alternative) | FRED (same H.15 data: `DGS10`, 3-month bill `TB3MS`) | `FredSeriesProvider` | as above | as above | as above | `DGS10` daily, 2 Jan 1962 to 22 Dec 2026, 16 951 rows; `TB3MS` monthly, Jan 1934 to Nov 2026, 1 115 rows |
+| CPI (original publisher) | BLS, CPI-U US city average, all items, not seasonally adjusted, `CUUR0000SA0` (1982-84 = 100) | `BlsSeriesProvider` | `POST https://api.bls.gov/publicAPI/v1/timeseries/data/`, no key, 10 years per request | US Government work, 17 U.S.C. 105; BLS terms page not read (403) | daily request threshold, number not read; reached on 26 Dec 2026 | monthly from Jan 1975 read (1975 to 1984, 120 rows); later years not fetched |
 | House price indexes | FRED (publisher FHFA, all-transactions index `USSTHPI`, 1980 Q1 = 100) | `FredSeriesProvider` | as above | as above | as above | quarterly, 1975 Q1 to 2026 Q3, 207 rows |
+| House price indexes (original publisher) | FHFA quarterly all-transactions index, US and census divisions (place `USA`, 1980 Q1 = 100) | `FhfaHpiSeriesProvider` | `https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_us_and_census.csv` | US Government work, 17 U.S.C. 105; no FHFA terms page found | none published | quarterly, 1975 Q1 to 2026 Q3, 207 rows; equal to FRED `USSTHPI` on all 207 (26 Dec 2026) |
 | Gold and commodities | not chosen | none | none | none | none | none |
 
 Table 1: Chosen sources. The row counts include blank cells.
@@ -35,7 +37,7 @@ Sources: the FRED legal page `https://fred.stlouisfed.org/legal/` (Terms of Use 
 - **Attribution.** Name FRED as the service the data came from, keep any copyright notice, and use the suggested citation on each series page.
 - **Client header.** The `fredgraph.csv` endpoint gave no answer to a bare User-Agent token, and the read timed out. A `product/version (+url)` header got an answer. The default fetcher sends that form.
 
-The original publishers (BLS for CPI-U, the Federal Reserve Board for H.15 rates, FHFA for the house price index) are the route to committed tables. The Board's terms follow; the BLS and FHFA terms are still to be read (Table 2).
+The original publishers (BLS for CPI-U, the Federal Reserve Board for H.15 rates, FHFA for the house price index) are the route to committed tables. The Board's terms follow. For BLS and FHFA see the section after it.
 
 ### Federal Reserve Board terms and the H.15 download (read 26 Dec 2026)
 
@@ -48,6 +50,14 @@ Sources: the Board's disclaimer `https://www.federalreserve.gov/disclaimer.htm` 
 - **Gaps.** Footnote 9 of the release says the 30-year series was discontinued on 18 Feb 2002 and reintroduced on 9 Feb 2006; those cells are blank.
 - **Check.** The 22 Dec 2026 row of the download equals the release page (10-year nominal 5.02 percent). The test fixture `tests/modules/public_data/fixtures/h15_treasury_constant_maturities_excerpt.csv` is an unedited excerpt of that download, retrieved 26 Dec 2026.
 
+### BLS and FHFA (read 26 Dec 2026)
+
+Sources: 17 U.S.C. 105 (`https://www.law.cornell.edu/uscode/text/17/105`), the FHFA HPI page `https://www.fhfa.gov/data/hpi` ("Quarterly All-Transactions Indexes"), and the BLS Public Data API v1 replies.
+
+- **Redistribution.** 17 U.S.C. 105(a): "Copyright protection under this title is not available for any work of the United States Government". BLS and FHFA are US Government agencies. Neither agency's own terms page was read: `www.bls.gov/opub/copyright-information.htm` answered 403 to the build network, and the FHFA URLs tried for a website policy answered 404. Whether either agency marks a series as third-party material is not established.
+- **BLS API.** Version 1 needs no key. A request for 20 years got 10, with the message "Year range has been reduced to the system-allowed limit of 10 years", so `BlsSeriesProvider` asks for 10-year windows. A later request on the same day was refused: "the daily threshold for total number of requests ... has been reached". The build network may share that threshold with other clients. `M13` (annual average) items are dropped; the annual table takes the mean of the 12 months.
+- **FHFA file.** No header row; columns place, year, quarter, index. The provider dates each quarter at its first day, as FRED does.
+
 Notes:
 
 - Gold and commodities have no provider yet. Candidates are the World Bank commodity price data and Robert Shiller's long-run market data (`http://www.econ.yale.edu/~shiller/data.htm`). Neither has been checked.
@@ -56,9 +66,9 @@ Notes:
 
 | Source | Data kind | Key needed | Status |
 |---|---|---|---|
-| BLS public API (`https://api.bls.gov/publicAPI/`) | CPI, the original publisher | not established | not compared; bls.gov answered 403 on 25 Dec 2026 |
+| BLS public API (`https://api.bls.gov/publicAPI/`) | CPI, the original publisher | none for v1 | wired on 26 Dec 2026 (Table 1); api.bls.gov answers, www.bls.gov answers 403 |
 | US Treasury Fiscal Data and daily yield curve | rates | not established | not compared |
-| FHFA house price index downloads | house prices, the original publisher | not established | not compared; fhfa.gov answered on 25 Dec 2026 |
+| FHFA house price index downloads | house prices, the original publisher | none | wired on 26 Dec 2026 (Table 1); equal to FRED `USSTHPI` |
 | Federal Reserve Board H.15 data download | rates, the original publisher | none | chosen for interest rates on 26 Dec 2026 (Table 1); only the Treasury constant maturities package is wired |
 | World Bank commodity prices | commodities, gold | not established | not compared |
 | SEC EDGAR (`https://www.sec.gov/`) | filings, not prices | none for public pages; the SEC asks automated clients to declare a User-Agent | not compared |
