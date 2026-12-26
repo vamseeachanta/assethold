@@ -51,6 +51,23 @@ def fisher_real_rate(nominal_rate: float, inflation: float) -> float:
     return (1.0 + _rate("nominal_rate", nominal_rate)) / (1.0 + _rate("inflation", inflation)) - 1.0
 
 
+def trailing_real_bond_yield(
+    *, nominal_yield: float, cpi: float, cpi_prior: float, years: float = 10.0
+) -> float:
+    """Nominal yield less the trailing annualized CPI inflation (a difference, not Fisher).
+
+    inflation = (cpi / cpi_prior) ** (1 / years) - 1, with ``cpi_prior`` read
+    ``years`` earlier. This is the backward-looking real 10-year yield of
+    Shiller's "Excess CAPE Yield" column (``ie_data.xls``, sheet Data, column Q),
+    which the tests reproduce; pass the result as ``real_bond_yield`` of
+    ``equity_cape``. A forward-looking yield such as TIPS is a different input.
+    """
+    nominal = _finite("nominal_yield", nominal_yield)
+    ratio = _positive("cpi", cpi) / _positive("cpi_prior", cpi_prior)
+    inflation = ratio ** (1.0 / _positive("years", years)) - 1.0
+    return nominal - inflation
+
+
 def real_price(nominal_price: float, cpi: float, cpi_base: float) -> float:
     """Nominal price restated in base-period money: price * cpi_base / cpi."""
     return _positive("nominal_price", nominal_price) * _positive("cpi_base", cpi_base) / _positive("cpi", cpi)
