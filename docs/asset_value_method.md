@@ -20,7 +20,7 @@ Rates are decimal fractions per year in code and percent per year in the output 
 | Gold, commodities | `real_price_reversion` | price deflated by CPI against its long-run mean real price | real price / mean − 1 | carry yield; real drift of the anchor |
 | Cash | `cash_tbill` | T-bill yield against inflation (exact Fisher relation) | none | the real T-bill yield; no reversion |
 
-Method sources. Five papers were read on 26 Dec 2026 from free copies and carry locators. The other papers gave no usable answer to the build network (HTTP 403 or 404 from aeaweb.org, nber.org and people.duke.edu), so their equation and page locators are not established:
+Method sources. Six papers were read on 26 Dec 2026 from free copies and carry locators. The 2002 Grinold and Kroner note gave no usable answer to the build network (HTTP 403 from cfapubs.org), and Fisher (1930) was not read, so their page locators are not established:
 
 - CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2), Winter 1998, pp. 11-26 (copy read: `http://www.econ.yale.edu/~shiller/online/jpmalt.pdf`, a scan of the journal pages). The paper has no numbered equations. Locators:
   - definition of the price-smoothed earnings ratio, the January real stock price over the average of real earnings for the past ten years: p. 16;
@@ -33,7 +33,14 @@ Method sources. Five papers were read on 26 Dec 2026 from free copies and carry 
   - steady-state link of the natural rate to trend consumption growth: Eq. (1), p. 3.
   The paper estimates r* with a Kalman filter; it gives no single long-run value, so the `neutral_real_rate` input still needs a cited estimate.
 - Housing: Himmelberg, C., Mayer, C. and Sinai, T. (2005), "Assessing High House Prices: Bubbles, Fundamentals and Misperceptions", *Journal of Economic Perspectives* 19(4). Read as Federal Reserve Bank of New York Staff Report no. 218 (September 2005): the user cost u = r_rf + ω − τ(r_m + ω) + δ − g + γ and the no-arbitrage price-to-rent multiple P/R = 1/u, printed page 7 (PDF page 9), unnumbered; the worked illustration (user cost 5.0 %, multiple 20) on printed pages 7 to 8 and the rate-cut case (4.6 %, 21.9) on printed page 8 (PDF page 10). The paper argues that price-to-rent compared with its own long-run mean can mislead when user costs change (printed page 7). The `housing_rent` anchor still uses the long-run mean; `housing_user_cost` and `equilibrium_price_to_rent` give the paper's 1/u multiple as a separate check and reproduce both printed cases.
-- Gold against CPI: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", *Financial Analysts Journal* 69(4).
+- Gold against CPI: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", *Financial Analysts Journal* 69(4), pp. 10-42 (copy read: the journal pages, `https://people.duke.edu/~charvey/Research/Published_Papers/P113_The_golden_dilemma.pdf`, SHA-256 `4ebfa5a2f788f986e289b790a7d0d60a1fe0054f8852274a343abbd8af4c7174`). The paper has no numbered equations. Locators:
+  - real price of gold as the nominal price over the CPI; from January 1975 to March 2012 the ratio averaged about 3.2, with a low of 1.46 (March 2001), a high of 8.73 (January 1980) and 7.3 at March 2012; the real price "tends to mean-revert over a period of about 10 years": p. 12;
+  - the real price since the start of US gold futures trading: Figure 2, p. 13;
+  - gold as a weak inflation hedge over a 10-year horizon: Figure 4 and text, p. 14;
+  - initial real price against the subsequent 10-year real return, 1975-2012: Figure 5, p. 15; with reversion to the average of about 3.2 the return is about −6 % a year: p. 15;
+  - 10-year gold return by ending real price ratio and inflation rate, from an initial $1,665 and a CPI of 229, annualized as exp[ln(ending/initial)/10] − 1: Table 1 and notes, p. 16. `real_price_reversion` with zero carry and drift reproduces the 0 % and 2 % columns within 0.01 point (`tests/modules/asset_value/test_anchors.py`);
+  - the real price of gold, 1791-2012: Figure 7, p. 17.
+  The paper deflates by the CPI, as `real_price` does; Cashin, McDermott and Scott use a manufactures unit value index (below). The paper also says the real price "may or may not mean-revert over time" (p. 14), so full reversion stays an assumption.
 - Real commodity price cycles: Cashin, P., McDermott, C. J. and Scott, A. (2002), "Booms and slumps in world commodity prices", *Journal of Development Economics* 69(1). Locators are from the working-paper version that was read, IMF Working Paper WP/99/155, November 1999 (`https://www.imf.org/external/pubs/ft/wp/1999/wp99155.pdf`, a 25-page scan without a text layer, SHA-256 `9ffd77b3fefa12c567623df97a0bdb5f71d422e9c169b7548ac27467284fbe1d`); the page numbers of the journal version are not established. The paper has no numbered equations. Locators:
   - data: 36 monthly real commodity price series from IMF *International Financial Statistics*, 1957:1 to 1999:8: p. 6;
   - deflator: each nominal series divided by the unit value index (US dollars) of manufactures exported by 20 developed countries, base 1990 = 100: Appendix II, p. 21. This is not the CPI deflator of `real_price`, so a `real_price_reversion` input built on CPI is not the paper's series;
@@ -124,7 +131,7 @@ The chart has two panels, each with a single axis. The top panel shows the base 
 ## Continual improvement
 
 - [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
-- [ ] Equation and page locators for Erb and Harvey (2013), and for the 2002 Grinold and Kroner note itself; Campbell and Shiller (1998), Holston, Laubach and Williams, Himmelberg, Mayer and Sinai, Cashin, McDermott and Scott (working-paper versions) and Grinold, Kroner and Siegel (2011) are done.
+- [ ] Page locators of the 2002 Grinold and Kroner note itself; Campbell and Shiller (1998), Holston, Laubach and Williams, Himmelberg, Mayer and Sinai, Cashin, McDermott and Scott (working-paper versions), Erb and Harvey (2013) and Grinold, Kroner and Siegel (2011) are done.
 - [ ] Decide whether `real_price_reversion` deflates commodities by CPI or by a manufactures unit value index, as Cashin, McDermott and Scott (1999, Appendix II) do; the anchor and its long-run mean need the same deflator.
 - [ ] A cited source for the earnings yield against the real bond yield.
 - [ ] Decide whether the housing anchor moves from the long-run mean of rent-to-price to the user-cost multiple 1/u (Himmelberg, Mayer and Sinai 2005); the user-cost inputs then need cited sources.
