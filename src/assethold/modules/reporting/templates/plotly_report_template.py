@@ -5,6 +5,8 @@ Creates professional, interactive HTML reports with Plotly visualizations
 and CSV data import using relative paths.
 """
 
+import html as _html
+
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import plotly.express as px
@@ -191,13 +193,18 @@ class PlotlyReportGenerator:
         Args:
             output_file: Path to save HTML file
         """
+        esc = _html.escape
+        title = esc(str(self.title))
+        module_name = esc(str(self.module_name))
+        repository_name = esc(str(self.repository_name))
+
         # Generate HTML header
         html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{self.title}</title>
+    <title>{title}</title>
     <script src="https://cdn.plot.ly/plotly-2.26.0.min.js"></script>
     <style>
         * {{
@@ -312,10 +319,10 @@ class PlotlyReportGenerator:
 <body>
     <div class="container">
         <div class="report-header">
-            <h1>{self.title}</h1>
+            <h1>{title}</h1>
             <p><strong>Generated:</strong> {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
-            <p><strong>Module:</strong> {self.module_name}</p>
-            <p><strong>Repository:</strong> {self.repository_name}</p>
+            <p><strong>Module:</strong> {module_name}</p>
+            <p><strong>Repository:</strong> {repository_name}</p>
         </div>
 """
 
@@ -324,8 +331,8 @@ class PlotlyReportGenerator:
             html += '        <div class="summary-stats">\n'
             for label, stat in self.summary_stats.items():
                 html += f"""            <div class="stat-card">
-                <div class="stat-label">{label}</div>
-                <div class="stat-value">{stat['value']}<span class="stat-unit">{stat['unit']}</span></div>
+                <div class="stat-label">{esc(str(label))}</div>
+                <div class="stat-value">{esc(str(stat['value']))}<span class="stat-unit">{esc(str(stat['unit']))}</span></div>
             </div>
 """
             html += '        </div>\n'
@@ -340,7 +347,7 @@ class PlotlyReportGenerator:
 
         # Add footer
         html += f"""        <div class="footer">
-            <p>Interactive HTML Report | {self.module_name} | Generated with Plotly</p>
+            <p>Interactive HTML Report | {module_name} | Generated with Plotly</p>
             <p>All plots are interactive: hover for details, click and drag to zoom, double-click to reset</p>
         </div>
     </div>
