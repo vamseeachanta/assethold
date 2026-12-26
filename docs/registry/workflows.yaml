@@ -67,6 +67,7 @@ workflows:
       - examples/workflows/market-alerts/outputs/snapshot.csv
       - examples/workflows/market-alerts/outputs/alerts.json
       - examples/workflows/market-alerts/outputs/summary.json
+      - examples/workflows/market-alerts/outputs/report.html
     test: uv run python -m assethold examples/workflows/market-alerts/input.yml
     runtime: uv-python
   - id: factor-model-offline
