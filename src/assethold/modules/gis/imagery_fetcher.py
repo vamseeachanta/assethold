@@ -114,6 +114,11 @@ class ImageryFetcher:
             start_year: First year to sample.
             end_year: Last year to sample (defaults to current year).
             sources: List of sources to query; defaults to all supported.
+
+        Raises:
+            ValueError: If ``year_step`` is not positive or ``start_year`` is
+                after ``end_year``; an inverted range used to return a scene
+                for ``end_year`` alone.
         """
         import datetime
 
@@ -121,6 +126,12 @@ class ImageryFetcher:
             end_year = datetime.date.today().year
         if sources is None:
             sources = list(self.SUPPORTED_SOURCES)
+        if self.year_step <= 0:
+            raise ValueError(f"year_step must be positive, got {self.year_step}")
+        if start_year > end_year:
+            raise ValueError(
+                f"start_year ({start_year}) must not be after end_year ({end_year})"
+            )
 
         sample_years = list(range(start_year, end_year + 1, self.year_step))
         # Always include the end year for current state
