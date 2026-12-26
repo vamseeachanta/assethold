@@ -167,7 +167,9 @@ def generate_report(
             lines.append(f"  {sym:<6}  No buy history")
             continue
 
-        avg_gap = cadence_df["days_since_last"].dropna().mean()
+        gaps = cadence_df["days_since_last"].dropna()
+        # One buy has no gap to average; say so rather than print NaN.
+        gap_text = f"{gaps.mean():.1f}d" if not gaps.empty else "n/a (one buy)"
         last_buy = cadence_df["run_date"].max()
         days_since = (pd.Timestamp.now() - last_buy).days if pd.notna(last_buy) else 0
         avg_lot = cadence_df["amount"].abs().mean()
@@ -177,7 +179,7 @@ def generate_report(
 
         lines.append(
             f"  {sym:<6}  "
-            f"avg gap {avg_gap:.1f}d (target {target_days}d)  "
+            f"avg gap {gap_text} (target {target_days}d)  "
             f"last buy {days_since}d ago  "
             f"avg lot {_format_currency(avg_lot)} (target {_format_currency(target_lot)})  "
             f"→ {status}"
