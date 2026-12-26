@@ -33,9 +33,9 @@ def test_portfolio_row_has_result_descriptor_and_market_as_of():
     assert row["market_data_as_of"] == "2026-06-27"
 
 
-def test_all_seven_rows_valid_at_v2():
+def test_all_eight_rows_valid_at_v2():
     rows = _registry()["workflows"]
-    assert len(rows) == 7
+    assert len(rows) == 8
     for row in rows:
         assert row.get("id")
         assert row.get("basename")

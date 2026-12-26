@@ -1,0 +1,21 @@
+# SYNTHETIC example: factor and return series are generated, not market data.
+# Fama-French 3-factor fit with Newey-West errors (issue #6).
+basename: factor_model
+
+Analysis:
+  result_folder: examples/workflows/factor-model/outputs
+  file_name: factor-model-run
+
+factor_model:
+  factors_csv: examples/workflows/factor-model/data/factors.csv
+  factors_format: decimal
+  returns_csv: examples/workflows/factor-model/data/returns.csv
+  date_column: date
+  model: "3"
+  returns_are_excess: false
+  cov_type: hac
+  hac_lags: 3
+  periods_per_year: 12
+  outputs:
+    coefficients_csv: examples/workflows/factor-model/outputs/coefficients.csv
+    summary_json: examples/workflows/factor-model/outputs/summary.json

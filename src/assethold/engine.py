@@ -14,6 +14,7 @@ from assetutilities.common.yml_utilities import ymlInput
 from assethold.modules.dividend_forecast.dividend_forecast import (
     DividendForecastWorkflow,
 )
+from assethold.modules.factor_model.factor_model import FactorModelWorkflow
 from assethold.modules.fundamentals.fundamentals import FundamentalsWorkflow
 from assethold.modules.market_alerts.market_alerts import MarketAlertsWorkflow
 from assethold.modules.options.options import OptionsWorkflow
@@ -125,6 +126,9 @@ def _dispatch(basename: str, cfg_base: dict) -> dict:
         cfg_base = workflow.router(cfg_base)
     elif basename == "market_alerts":
         workflow = MarketAlertsWorkflow()
+        cfg_base = workflow.router(cfg_base)
+    elif basename == "factor_model":
+        workflow = FactorModelWorkflow()
         cfg_base = workflow.router(cfg_base)
     else:
         raise Exception(f"Analysis for basename: {basename} not found. ... FAIL")

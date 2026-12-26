@@ -68,3 +68,11 @@ workflows:
       - examples/workflows/market-alerts/outputs/summary.json
     test: uv run python -m assethold examples/workflows/market-alerts/input.yml
     runtime: uv-python
+  - id: factor-model-offline
+    basename: factor_model
+    input: examples/workflows/factor-model/input.yml
+    outputs:
+      - examples/workflows/factor-model/outputs/coefficients.csv
+      - examples/workflows/factor-model/outputs/summary.json
+    test: uv run python -m assethold examples/workflows/factor-model/input.yml
+    runtime: uv-python

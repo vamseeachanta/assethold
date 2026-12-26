@@ -54,6 +54,7 @@ uv run python -m assethold examples/workflows/portfolio/input.yml
 | `options/` | Covered-call opportunities |
 | `property/` | Property valuation |
 | `market-alerts/` | Market alerts |
+| `factor-model/` | Fama-French 3-factor fit from synthetic factor and return files |
 
 The full list, with outputs, is in [docs/registry/workflows.yaml](docs/registry/workflows.yaml).
 
