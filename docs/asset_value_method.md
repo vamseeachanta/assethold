@@ -76,6 +76,27 @@ scenarios:
 
 An unknown input name, method or class fails the load.
 
+## Fees and tax
+
+An optional `costs` block gives the holder's own fee and tax (issue #45). They are caller inputs: this repository holds no fee schedule or tax rate.
+
+```yaml
+costs:
+  basis: "where the fee and tax rate come from"   # required unless synthetic: true
+  default: {fee_fraction_per_yr: 0.005, tax_rate_fraction: 0.25}
+  classes: {cash: {fee_fraction_per_yr: 0.0}}       # per-class overrides
+  inflation_fraction_per_yr: {base: 0.02, higher_inflation: 0.05, policy_normalised: 0.02}
+```
+
+For a gross real return r, with fee f (a fraction of assets each year), tax rate t on the nominal return, and inflation i:
+
+    g     = (1 + r) × (1 − f)
+    N     = g × (1 + i) − 1
+    N_tax = N × (1 − t) if N > 0, else N
+    r_net = (1 + N_tax) / (1 + i) − 1
+
+The tax falls on the whole nominal return each year, as if it were realised. Deferral of unrealised gains and relief on losses are not modelled. Because the tax falls on the nominal return, the same tax rate takes more of the real return when inflation is higher. Inflation by scenario is required only when a tax rate is above zero. With a `costs` block, each row adds `fee_fraction_per_yr`, `tax_rate_fraction` and `net_real_return_pct_per_yr`; Table 1 adds the base net return, and the first practice point gives the reduction in figures.
+
 ## Chart
 
 The chart has two panels, each with a single axis. The top panel shows the base real return in %/yr with the scenario whiskers. The bottom panel shows the price against its anchor in %, and cash has no bar because it has no price anchor. Colours come from the Okabe-Ito colour-blind-safe palette. The source note and the education-only statement are printed under the chart.
