@@ -22,6 +22,8 @@ Implementations:
 * :class:`WorldBankPinkSheetSeriesProvider` reads monthly commodity prices
   (gold, crude oil and others) from the World Bank Pink Sheet workbook, the
   original publisher.
+* :class:`WorldBankPinkSheetIndexProvider` reads the monthly commodity price
+  indexes (2010 = 100) from the ``Monthly Indices`` sheet of the same workbook.
 * :class:`FixtureSeriesProvider` and :class:`FixturePriceProvider` serve
   in-memory data for tests and offline runs.
 
@@ -87,6 +89,7 @@ PINK_SHEET_MONTHLY_URL = (
     "/related/CMO-Historical-Data-Monthly.xlsx"
 )
 PINK_SHEET_PRICES_SHEET = "Monthly Prices"
+PINK_SHEET_INDICES_SHEET = "Monthly Indices"  # commodity price indexes, 2010 = 100
 PINK_SHEET_MISSING = "\u2026"  # the workbook writes "…" for a month without a price
 
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
@@ -99,6 +102,7 @@ _DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]$")
 _PINK_SERIES_RE = re.compile(r"^[A-Za-z0-9 ,.()&/'*-]+$")
 _PINK_PERIOD_RE = re.compile(r"^(\d{4})M(0[1-9]|1[0-2])$")
 _PINK_UNIT_RE = re.compile(r"^\((.+)\)$")
+_PINK_BASE_RE = re.compile(r"\b(\d{4})\s*=\s*100\b")
 _TTL_SERIES = 24 * 3600  # economic series update daily at most
 
 
@@ -357,6 +361,141 @@ def parse_pink_sheet_monthly_xlsx(content: bytes, series_id: str) -> pd.Series:
     s = s.sort_index()
     s.attrs = {"unit": m.group(1), "updated": updated.isoformat() if updated else None}
     return s
+
+
+def _pink_index_name(label: str) -> str:
+    """``'Non-energy **'`` -> ``'Non-energy'``; ``'Metals  & Minerals'`` ->
+    ``'Metals & Minerals'``: trailing footnote stars dropped, spaces collapsed."""
+    return " ".join(re.sub(r"\s*\*+\s*$", "", label).split())
+
+
+def parse_pink_sheet_indices_xlsx(content: bytes, index_name: str) -> pd.Series:
+    """Parse the ``Monthly Indices`` sheet of the Pink Sheet workbook.
+
+    Layout (December 2026 release): title rows, one of which states the base
+    (``... nominal US dollars, 2010=100, ...``), an ``Updated on <date>`` row,
+    a blank row, then a grouped header of several rows in which each column
+    carries its name in exactly one row (``Total Index``, ``Energy``,
+    ``Non-energy **``, ... ``Precious Metals``), then one row per month
+    labelled ``YYYYMmm``. There is no unit row. *index_name* is matched with
+    the trailing footnote stars dropped and spaces collapsed, so
+    ``Non-energy`` selects ``Non-energy **``. Empty cells become NaN; text in
+    a value cell, a column with two labels and a title without the
+    ``<year>=100`` base are refused. ``Series.attrs`` holds ``unit``,
+    ``base``, ``label`` (the header text as printed) and ``updated``.
+    """
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001 - report as a parse failure
+        raise ValueError(f"Pink Sheet reply is not an xlsx workbook: {exc}") from exc
+    try:
+        if PINK_SHEET_INDICES_SHEET not in wb.sheetnames:
+            raise ValueError(
+                f"Pink Sheet workbook has no {PINK_SHEET_INDICES_SHEET!r} sheet: {wb.sheetnames}"
+            )
+        rows = [list(r) for r in wb[PINK_SHEET_INDICES_SHEET].iter_rows(values_only=True)]
+    finally:
+        wb.close()
+
+    def text(v: object) -> str:
+        return v.strip() if isinstance(v, str) else ("" if v is None else str(v).strip())
+
+    def is_period(v: object) -> bool:
+        return isinstance(v, str) and bool(_PINK_PERIOD_RE.match(v.strip()))
+
+    first = next((i for i, r in enumerate(rows) if r and is_period(r[0])), None)
+    if first is None:
+        raise ValueError("Pink Sheet indices sheet has no YYYYMmm period rows")
+    top = first
+    while top > 0 and any(text(c) for c in rows[top - 1]):
+        top -= 1
+    header_rows = rows[top:first]
+    if not header_rows or top == 0:
+        raise ValueError("Pink Sheet indices sheet has no title rows and grouped header above the periods")
+
+    labels: dict[int, str] = {}
+    for r in header_rows:
+        for j, c in enumerate(r):
+            if j == 0 or not text(c):
+                continue
+            if j in labels:
+                raise ValueError(
+                    f"Pink Sheet indices column {j + 1} has two labels: {labels[j]!r} and {text(c)!r}"
+                )
+            labels[j] = str(c).strip()
+    cols = [j for j, lab in labels.items() if _pink_index_name(lab) == _pink_index_name(index_name)]
+    if len(cols) != 1:
+        known = ", ".join(_pink_index_name(lab) for lab in labels.values())
+        raise ValueError(f"Pink Sheet has {len(cols)} index columns named {index_name!r}; columns: {known}")
+    col = cols[0]
+
+    base = updated = None
+    for r in rows[:top]:
+        cell = text(r[0]) if r else ""
+        m = _PINK_BASE_RE.search(cell)
+        if m and base is None:
+            base = f"{m.group(1)}=100"
+            nominal_usd = "nominal US dollars" in cell
+        if cell.startswith("Updated on "):
+            updated = dt.datetime.strptime(cell[len("Updated on ") :], "%B %d, %Y").date()
+    if base is None:
+        raise ValueError("Pink Sheet indices title states no '<year>=100' base, such as 2010=100")
+
+    dates, values = [], []
+    for r in rows[first:]:
+        label = r[0] if r else None
+        if label is None and all(c is None for c in r):
+            continue
+        if not is_period(label):
+            raise ValueError(f"Pink Sheet row label {label!r} is not a YYYYMmm period")
+        y, mo = _PINK_PERIOD_RE.match(label.strip()).groups()
+        v = r[col] if col < len(r) else None
+        if v is None or (isinstance(v, str) and v.strip() in ("", PINK_SHEET_MISSING)):
+            num = math.nan
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            num = float(v)
+        else:
+            raise ValueError(f"Pink Sheet {index_name!r} at {label}: value {v!r} is not a number")
+        dates.append(pd.Timestamp(year=int(y), month=int(mo), day=1))
+        values.append(num)
+    name = _pink_index_name(labels[col])
+    s = pd.Series(values, index=pd.DatetimeIndex(dates, name="date"), name=name, dtype=float)
+    s = s.sort_index()
+    unit = f"index, {base}" + (", nominal US dollars" if nominal_usd else "")
+    s.attrs = {
+        "unit": unit,
+        "base": base,
+        "label": labels[col],
+        "updated": updated.isoformat() if updated else None,
+    }
+    return s
+
+
+class WorldBankPinkSheetIndexProvider:
+    """Monthly commodity price indexes (2010 = 100, nominal US dollars) from
+    the ``Monthly Indices`` sheet of the World Bank Pink Sheet workbook;
+    ``series_id`` is an index name such as ``Total Index``, ``Energy``,
+    ``Non-energy`` or ``Precious Metals``. One call fetches the whole
+    workbook (about 0.6 MB), from the same release link as the prices."""
+
+    def __init__(self, fetch_bytes: FetchBytes = urllib_fetch_bytes, url: str = PINK_SHEET_MONTHLY_URL):
+        if not url.startswith("https://"):
+            raise ValueError(f"Pink Sheet url must be https: {url!r}")
+        self._fetch = fetch_bytes
+        self._url = url
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if not _PINK_SERIES_RE.match(series_id):
+            raise ValueError(f"invalid Pink Sheet index name: {series_id!r}")
+        s = parse_pink_sheet_indices_xlsx(self._fetch(self._url), series_id)
+        attrs = dict(s.attrs)
+        out = _slice_series(s, start, end)
+        out.attrs = attrs
+        return out
 
 
 class WorldBankPinkSheetSeriesProvider:
