@@ -83,3 +83,15 @@ def test_report_sits_beside_a_lone_declared_summary(tmp_path):
     cfg["market_alerts"]["outputs"] = {"summary_json": str(tmp_path / "s" / "summary.json")}
     _run(tmp_path, cfg)
     assert (tmp_path / "s" / "report.html").is_file()
+
+
+def test_lone_declared_report_html_is_written(tmp_path):
+    # Codex point on #106: a run that declares only report_html wrote no report.
+    target = tmp_path / "only" / "report.html"
+    cfg = _cfg(tmp_path)
+    cfg["market_alerts"]["outputs"] = {"report_html": str(target)}
+    out = _run(tmp_path, cfg)
+    assert target.is_file()
+    assert "FLAG" in target.read_text(encoding="utf-8")
+    assert str(target) in out["outputs"]["market_alerts"]
+    assert not (tmp_path / "only" / "summary.json").exists()  # no summary was declared
