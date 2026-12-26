@@ -11,6 +11,7 @@ from typing import Optional
 
 import pandas as pd
 
+from assethold.logging_config import setup_logging
 from assethold.portfolio.allocation import (
     AllocationRow,
     allocation_to_dataframe,
@@ -212,6 +213,7 @@ def generate_report(
 
 def main() -> None:
     """CLI entry point for daily portfolio report."""
+    setup_logging()
     parser = argparse.ArgumentParser(
         description="Generate daily portfolio allocation report"
     )
