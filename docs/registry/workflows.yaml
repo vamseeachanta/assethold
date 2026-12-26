@@ -22,6 +22,7 @@ workflows:
     input: examples/workflows/options/input.yml
     outputs:
       - examples/workflows/options/outputs/opportunities.csv
+      - examples/workflows/options/outputs/summary.json
     test: uv run python -m assethold examples/workflows/options/input.yml
     runtime: uv-python
   - id: property-valuation-offline
@@ -63,5 +64,6 @@ workflows:
     outputs:
       - examples/workflows/market-alerts/outputs/snapshot.csv
       - examples/workflows/market-alerts/outputs/alerts.json
+      - examples/workflows/market-alerts/outputs/summary.json
     test: uv run python -m assethold examples/workflows/market-alerts/input.yml
     runtime: uv-python

@@ -16,3 +16,4 @@ options:
     max_delta: 0.45
   outputs:
     opportunities_csv: examples/workflows/options/outputs/opportunities.csv
+    summary_json: examples/workflows/options/outputs/summary.json

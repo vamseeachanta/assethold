@@ -1,14 +1,32 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 
-from assethold.modules.workflow_io import output_path, record_outputs, section
+from assethold.modules.workflow_io import (
+    output_path,
+    record_outputs,
+    section,
+    write_summary,
+)
 from assethold.options.covered_call import (
     build_covered_call_table,
     filter_option_chain,
 )
+
+
+def screen(table: pd.DataFrame) -> tuple[str, dict]:
+    """Return the screening verdict and its details for an opportunity table.
+
+    FLAG when no covered-call opportunity passes the filters; otherwise PASS
+    (plan in issue #29). The count is the number of rows written to
+    ``opportunities_csv``.
+    """
+    count = int(len(table))
+    reasons = [] if count else ["no opportunities found"]
+    return ("FLAG" if reasons else "PASS"), {"opportunity_count": count, "reasons": reasons}
 
 
 class OptionsWorkflow:
@@ -44,4 +62,10 @@ class OptionsWorkflow:
 
         output_file = output_path(outputs["opportunities_csv"])
         table.to_csv(output_file, index=False, lineterminator="\n")
-        return record_outputs(cfg, "options", [output_file])
+
+        status, details = screen(table)
+        summary_path = outputs.get("summary_json") or str(
+            Path(outputs["opportunities_csv"]).parent / "summary.json"
+        )
+        summary_file = write_summary(summary_path, screening_status=status, details=details)
+        return record_outputs(cfg, "options", [output_file, summary_file])

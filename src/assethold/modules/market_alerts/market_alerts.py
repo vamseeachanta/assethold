@@ -20,7 +20,23 @@ from typing import Any, Dict, List, Optional
 from assethold.modules.market_alerts import signals as signal_rules
 from assethold.modules.market_alerts.marketdata import MarketDataProvider, get_provider
 from assethold.modules.market_alerts.signals import Alert
-from assethold.modules.workflow_io import output_path, record_outputs, section, write_json
+from assethold.modules.workflow_io import (
+    output_path,
+    record_outputs,
+    section,
+    write_json,
+    write_summary,
+)
+
+
+def screen(alerts: List[Alert]) -> tuple[str, dict]:
+    """Return the screening verdict and its details: FLAG if any alert fired, else PASS.
+
+    Rule from the plan in issue #29 (``alerts.json`` non-empty means FLAG).
+    """
+    count = len(alerts)
+    reasons = [f"{count} alert(s) raised"] if count else []
+    return ("FLAG" if reasons else "PASS"), {"alert_count": count, "reasons": reasons}
 
 
 class MarketAlertsWorkflow:
@@ -87,6 +103,18 @@ class MarketAlertsWorkflow:
                 "weighted_move_pct": portfolio["weighted_move_pct"],
                 "alerts": [a.__dict__ for a in alerts],
             }))
+
+        # The verdict sits beside the first declared output; with no declared
+        # output the run writes no files, so it writes no summary either.
+        declared = [outputs[k] for k in ("snapshot_csv", "alerts_json") if k in outputs]
+        summary_path = outputs.get("summary_json") or (
+            str(Path(declared[0]).parent / "summary.json") if declared else None
+        )
+        if summary_path:
+            status, details = screen(alerts)
+            written.append(
+                write_summary(summary_path, screening_status=status, details=details)
+            )
 
         print(render_console(portfolio, alerts))
 
