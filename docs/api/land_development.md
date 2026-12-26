@@ -8,7 +8,7 @@ what to order and how many lots it supports".
 - **[`subdivide`](#subdivision)** — dividing a roadside parcel into lots that clear a
   minimum-frontage rule.
 
-See the [land subdivision guide](../guides/land-subdivision.md) for how they fit together
+See the [land subdivision guide](https://github.com/vamseeachanta/assethold/blob/main/docs/guides/land-subdivision.md) for how they fit together
 and the mistakes each is built to prevent.
 
 !!! warning "These produce order quantities, not estimates"

@@ -39,7 +39,7 @@ jobs:
         # exist on the CI runner.
         env:
           UV_NO_SOURCES: "true"
-        run: uv run --group docs mkdocs build -f mkdocs.pages.yml
+        run: uv run --group docs mkdocs build --strict -f mkdocs.pages.yml
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
