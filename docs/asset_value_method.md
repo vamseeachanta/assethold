@@ -72,6 +72,10 @@ An unknown input name, method or class fails the load.
 
 The chart has two panels, each with a single axis. The top panel shows the base real return in %/yr with the scenario whiskers. The bottom panel shows the price against its anchor in %, and cash has no bar because it has no price anchor. Colours come from the Okabe-Ito colour-blind-safe palette. The source note and the education-only statement are printed under the chart.
 
+## Report
+
+`src/assethold/modules/asset_value/report.py` turns the projection into a one-page report (issue #45): Markdown, with HTML built from the same text. It opens with the answer, the classes above and below their anchors and the class with the highest real return in each scenario, then the chart, Table 1 of real returns, the method in brief, the inputs and their sources, seven general practice points each tied to a figure in the report, and a continual-improvement list. A class with no citation is listed as "not established"; a SYNTHETIC input file puts a banner under the title. Build: `python scripts/data/build_asset_value_report.py --inputs <file> --out-dir <dir>`. No report on market data is committed until the #43 and #44 inputs are cited.
+
 ## Continual improvement
 
 - [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
