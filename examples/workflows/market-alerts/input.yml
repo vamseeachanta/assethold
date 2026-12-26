@@ -30,3 +30,4 @@ market_alerts:
     snapshot_csv: examples/workflows/market-alerts/outputs/snapshot.csv
     alerts_json: examples/workflows/market-alerts/outputs/alerts.json
     summary_json: examples/workflows/market-alerts/outputs/summary.json
+    report_html: examples/workflows/market-alerts/outputs/report.html

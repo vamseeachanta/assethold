@@ -21,12 +21,14 @@ from assethold.modules.market_alerts import signals as signal_rules
 from assethold.modules.market_alerts.marketdata import MarketDataProvider, get_provider
 from assethold.modules.market_alerts.signals import Alert
 from assethold.modules.workflow_io import (
+    current_input_file,
     output_path,
     record_outputs,
     section,
     write_json,
     write_summary,
 )
+from assethold.modules.workflow_report import write_html_report
 
 
 def screen(alerts: List[Alert]) -> tuple[str, dict]:
@@ -115,6 +117,10 @@ class MarketAlertsWorkflow:
             written.append(
                 write_summary(summary_path, screening_status=status, details=details)
             )
+            report = _write_report(outputs, declared or [summary_path], portfolio, alerts, status, details,
+                                   settings.get("data_as_of"))
+            if report is not None:
+                written.append(report)
 
         print(render_console(portfolio, alerts))
 
@@ -123,6 +129,33 @@ class MarketAlertsWorkflow:
             "alerts": [a.__dict__ for a in alerts],
         }
         return record_outputs(cfg, "market_alerts", written)
+
+
+def _write_report(outputs: dict, declared: List[str], portfolio: dict, alerts: List[Alert],
+                  status: str, details: dict, data_as_of: Optional[str]) -> Optional[Path]:
+    """Write ``report.html`` beside the first declared output, as risk_metrics does (#29).
+
+    The report echoes the run's input file, so the embed path and a caller that
+    passes ``cfg`` directly (no input file) write no report.
+    """
+    source = current_input_file()
+    if source is None:
+        return None
+    import pandas as pd
+
+    path = outputs.get("report_html") or str(Path(declared[0]).parent / "report.html")
+    holdings = pd.DataFrame(portfolio["holdings"], columns=[
+        "ticker", "usd", "weight", "price", "prev_close", "pct_change", "pe", "dividend_yield"])
+    tables = {"Holdings": holdings,
+              "Portfolio": pd.DataFrame([{"total_usd": portfolio["total_usd"],
+                                          "weighted_move_pct": portfolio["weighted_move_pct"]}])}
+    if alerts:
+        tables["Alerts"] = pd.DataFrame([a.__dict__ for a in alerts])
+    else:
+        tables["Alerts"] = pd.DataFrame({"result": ["No alerts (all thresholds clear)."]})
+    return write_html_report(path, title="Market alerts", screening_status=status,
+                             tables=tables, input_file=source, details=details,
+                             data_as_of=data_as_of)
 
 
 def _write_snapshot_csv(path: str, holdings: List[dict]) -> Path:
