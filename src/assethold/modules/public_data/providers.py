@@ -12,6 +12,8 @@ Implementations:
 * :class:`FredSeriesProvider` reads the FRED ``fredgraph.csv`` download,
   which needs no API key.
 * :class:`StooqPriceProvider` reads the Stooq daily CSV download.
+* :class:`FedH15SeriesProvider` reads H.15 interest rates from the Federal
+  Reserve Board's Data Download Program, the original publisher.
 * :class:`FixtureSeriesProvider` and :class:`FixturePriceProvider` serve
   in-memory data for tests and offline runs.
 
@@ -37,11 +39,24 @@ FetchText = Callable[[str], str]
 
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
 STOOQ_CSV_URL = "https://stooq.com/q/d/l/?s={symbol}&i=d"
+FED_DDP_CSV_URL = (
+    "https://www.federalreserve.gov/datadownload/Output.aspx?rel={release}"
+    "&series={package}&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn"
+)
+
+# Data Download Program package ids, read from the H.15 "Choose" page
+# (https://www.federalreserve.gov/datadownload/Choose.aspx?rel=H15) on 26 Dec
+# 2026. The Treasury constant maturities package holds the daily nominal
+# yields RIFLGFCM01_N.B (1-month) to RIFLGFCY30_N.B (30-year), percent per year.
+H15_PACKAGES = {
+    "treasury_constant_maturities": "bf17364827e38702b42a58cf8eaa3f78",
+}
 
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
 
 _SERIES_ID_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.^-]+$")
+_DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]$")
 _TTL_SERIES = 24 * 3600  # economic series update daily at most
 
 
@@ -123,6 +138,35 @@ def parse_stooq_csv(text: str) -> pd.DataFrame:
     return df.sort_values("Date").reset_index(drop=True)
 
 
+def parse_fed_ddp_csv(text: str, series_id: str) -> pd.Series:
+    """Parse a Data Download Program CSV reply (``layout=seriescolumn``).
+
+    The reply opens with metadata rows (``Series Description``, ``Unit:``,
+    ``Multiplier:``, ``Currency:``, ``Unique Identifier:``) and then a
+    ``Time Period`` header naming each series. ``ND`` (no data) and blank
+    cells become NaN. A multiplier other than 1 is refused, so values are
+    always in the stated unit.
+    """
+    lines = text.splitlines()
+    head = next((i for i, ln in enumerate(lines) if ln.startswith('"Time Period"')), None)
+    if head is None:
+        raise ValueError("Fed DDP reply has no 'Time Period' header row")
+    meta = pd.read_csv(io.StringIO("\n".join(lines[:head])), header=None, index_col=0)
+    df = pd.read_csv(io.StringIO("\n".join(lines[head:])), na_values=["ND"])
+    if series_id not in df.columns:
+        raise ValueError(f"Fed DDP reply has no {series_id} column: {list(df.columns[1:])}")
+    col = list(df.columns).index(series_id)
+    mult = meta.loc["Multiplier:"].iloc[col - 1] if "Multiplier:" in meta.index else 1
+    if str(mult).strip() != "1":
+        raise ValueError(f"Fed DDP multiplier for {series_id} is {mult!r}, not 1")
+    s = pd.Series(
+        pd.to_numeric(df[series_id], errors="coerce").to_numpy(dtype=float),
+        index=pd.DatetimeIndex(pd.to_datetime(df["Time Period"]), name="date"),
+        name=series_id,
+    )
+    return s.sort_index()
+
+
 class FredSeriesProvider:
     """FRED series through the key-free ``fredgraph.csv`` download."""
 
@@ -151,6 +195,32 @@ class StooqPriceProvider:
             raise ValueError(f"invalid Stooq symbol: {symbol!r}")
         text = self._fetch(STOOQ_CSV_URL.format(symbol=symbol.lower()))
         return _slice_frame(parse_stooq_csv(text), start, end)
+
+
+class FedH15SeriesProvider:
+    """H.15 rates from the Federal Reserve Board Data Download Program.
+
+    One call fetches the whole package CSV (about 1 MB for the Treasury
+    constant maturities) and returns the column named *series_id*, for example
+    ``RIFLGFCY10_N.B`` (10-year nominal constant maturity, percent per year).
+    """
+
+    def __init__(
+        self,
+        fetch_text: FetchText = urllib_fetch_text,
+        package: str = "treasury_constant_maturities",
+    ):
+        if package not in H15_PACKAGES:
+            raise ValueError(f"unknown H.15 package {package!r}; known: {sorted(H15_PACKAGES)}")
+        self._fetch = fetch_text
+        self._url = FED_DDP_CSV_URL.format(release="H15", package=H15_PACKAGES[package])
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if not _DDP_SERIES_RE.match(series_id):
+            raise ValueError(f"invalid H.15 series id: {series_id!r}")
+        return _slice_series(parse_fed_ddp_csv(self._fetch(self._url), series_id), start, end)
 
 
 class FixtureSeriesProvider:
