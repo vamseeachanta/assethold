@@ -321,23 +321,23 @@ def simulate_paths(
     rng = np.random.default_rng(seed)
 
     if window is not None and model in ("gbm", "bootstrap", "block_bootstrap"):
+        length = 0
         if model == "block_bootstrap":
-            _check_block_length(block_length, r.size)
-            if int(block_length) > window:
-                raise ValueError(f"block_length {int(block_length)} exceeds window_days {window}")
+            length = _check_block_length(block_length, r.size)
+            if length > window:
+                raise ValueError(f"block_length {length} exceeds window_days {window}")
         # One window start per path; the model samples inside its window.
         first = rng.integers(0, r.size - window + 1, size=n_paths)
         if model == "gbm":
             windows = np.lib.stride_tricks.sliding_window_view(np.log1p(r), window)[first]
-            mu = windows.mean(axis=1)
-            sigma = windows.std(axis=1, ddof=1) if window > 1 else np.zeros(n_paths)
-            step_growth = np.exp(rng.normal(mu[:, None], sigma[:, None],
+            w_mu = windows.mean(axis=1)
+            w_sigma = windows.std(axis=1, ddof=1) if window > 1 else np.zeros(n_paths)
+            step_growth = np.exp(rng.normal(w_mu[:, None], w_sigma[:, None],
                                             size=(n_paths, horizon_days)))
         elif model == "bootstrap":
             offsets = rng.integers(0, window, size=(n_paths, horizon_days))
             step_growth = 1.0 + r[first[:, None] + offsets]
         else:
-            length = int(block_length)
             n_blocks = -(-horizon_days // length)
             starts = first[:, None] + rng.integers(0, window - length + 1,
                                                    size=(n_paths, n_blocks))
@@ -355,8 +355,7 @@ def simulate_paths(
         sampled = rng.choice(r, size=(n_paths, horizon_days), replace=True)
         step_growth = 1.0 + sampled
     elif model == "block_bootstrap":
-        _check_block_length(block_length, r.size)
-        block_length = int(block_length)
+        block_length = _check_block_length(block_length, r.size)
         n_blocks = -(-horizon_days // block_length)  # ceiling division
         starts = rng.integers(0, r.size - block_length + 1, size=(n_paths, n_blocks))
         index = (starts[:, :, None] + np.arange(block_length)).reshape(n_paths, -1)
@@ -386,15 +385,15 @@ def simulate_paths(
     return paths
 
 
-def _check_block_length(block_length: Optional[int], n_obs: int) -> None:
+def _check_block_length(block_length: Optional[int], n_obs: int) -> int:
     if block_length is None:
         raise ValueError("block_length is required for model 'block_bootstrap'")
-    if int(block_length) < 1:
+    length = int(block_length)
+    if length < 1:
         raise ValueError("block_length must be >= 1")
-    if int(block_length) > n_obs:
-        raise ValueError(
-            f"block_length {int(block_length)} exceeds the {n_obs} historical observations"
-        )
+    if length > n_obs:
+        raise ValueError(f"block_length {length} exceeds the {n_obs} historical observations")
+    return length
 
 
 def _check_window(window_days: Optional[int], n_obs: int) -> Optional[int]:
