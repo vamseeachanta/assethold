@@ -58,6 +58,14 @@ uv run python -m assethold examples/workflows/portfolio/input.yml
 
 The full list, with outputs, is in [docs/registry/workflows.yaml](docs/registry/workflows.yaml).
 
+## Dividend calendar
+
+Run `uv run python -m assethold.portfolio.reports CSV_DIRECTORY --config TARGETS_FILE` with your private exports and targets. The terminal report shows ex-dates in the next 30 days, dividend growth per share over the last 12 months versus the previous 12, and estimated income for next month, next quarter and the coming 12 months.
+
+The report uses yfinance calendar dates when available. It labels dates inferred from a regular payout history as estimated. Verify those dates with the issuer. Income uses current shares (including recorded reinvestments) and the last dividend per share. Totals exclude missing estimates and use ex-dates, so cash may arrive later. The local `data/cache/dividends/` cache expires after 24 hours and is ignored by Git.
+
+For symbols with a configured `dca_cadence`, the report flags an ex-date on or before the next scheduled purchase. Only explicit buys reset that schedule. The alert places no orders.
+
 ## Daily portfolio strategy
 
 This report scores each position in a Fidelity account and writes Markdown and interactive HTML to `reports/daily-strategy/`.

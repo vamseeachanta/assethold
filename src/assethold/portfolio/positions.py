@@ -57,12 +57,13 @@ def compute_positions(transactions: pd.DataFrame) -> dict[str, Position]:
         amount = row["amount"] if pd.notna(row.get("amount")) else 0.0
         run_date = row["run_date"]
 
-        if action == "buy":
+        if action == "buy" or (action == "reinvestment" and qty > 0):
             cost = abs(amount) if amount else qty * price
             acc.shares += qty
             acc.total_cost += cost
-            acc.buy_count += 1
-            acc.last_buy_date = run_date
+            if action == "buy":
+                acc.buy_count += 1
+                acc.last_buy_date = run_date
         elif action == "sell":
             if acc.shares > 0:
                 # Average-cost: remove proportional cost basis.
