@@ -20,13 +20,14 @@ Rates are decimal fractions per year in code and percent per year in the output 
 | Gold, commodities | `real_price_reversion` | price deflated by CPI against its long-run mean real price | real price / mean − 1 | carry yield; real drift of the anchor |
 | Cash | `cash_tbill` | T-bill yield against inflation (exact Fisher relation) | none | the real T-bill yield; no reversion |
 
-Method sources. Six papers were read on 26 Dec 2026 from free copies and carry locators. The 2002 Grinold and Kroner note gave no usable answer to the build network (HTTP 403 from cfapubs.org), and Fisher (1930) was not read, so their page locators are not established:
+Method sources. Six papers and one data file were read on 26 Dec 2026 from free copies and carry locators. The 2002 Grinold and Kroner note gave no usable answer to the build network (HTTP 403 from cfapubs.org), and Fisher (1930) was not read, so their page locators are not established:
 
 - CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2), Winter 1998, pp. 11-26 (copy read: `http://www.econ.yale.edu/~shiller/online/jpmalt.pdf`, a scan of the journal pages). The paper has no numbered equations. Locators:
   - definition of the price-smoothed earnings ratio, the January real stock price over the average of real earnings for the past ten years: p. 16;
   - its series and its 1872-1997 mean of 15.3, the `cape_long_run_mean` comparison: Exhibit 4, Panel C, p. 15, with the text on p. 16;
   - ten-year real price growth against that ratio, R² 37 %: Exhibit 6, Panel B, p. 17, with the text on p. 16.
-  The paper does not compare the earnings yield 1/CAPE with a real bond yield, so a source for that second check is not established.
+  The paper does not compare the earnings yield 1/CAPE with a real bond yield, so the second check takes its source from the next item.
+- Earnings yield against the real bond yield: Shiller, R. J., `ie_data.xls` (the data file of *Irrational Exuberance*), sheet `Data`, column Q "Excess CAPE Yield" (header rows 6 to 8), read 26 Dec 2026 from the download link on shillerdata.com (file last saved 4 Sep 2024, SHA-256 `59532175bd1b95cee294de96fe05856cfb109663e235b5c2e5a496b258ba00c3`). The file states no formula. Column Q is reproduced to 1e-15 as 1/CAPE (column M) minus the 10-year yield GS10 (column G) less the trailing 10-year annualized CPI inflation, (CPI / CPI 120 rows earlier)^(1/10) − 1 (column E). That real yield is a difference, not the Fisher relation, and it looks back ten years. `trailing_real_bond_yield` computes it, and `excess_earnings_yield` of `equity_cape` with that input matches the sheet at rows 1437, 1557, 1677 and 1797 (January 1990, 2000, 2010, 2020) in `tests/modules/asset_value/test_excess_cape_yield.py`. A forward-looking real yield, such as a TIPS yield, gives a different value and is a separate input. This source fixes the definition only: no published study of the column's forecasting power was read, so no threshold on the excess yield is established.
 - Neutral real rate: Holston, K., Laubach, T. and Williams, J. C. (2017), "Measuring the natural rate of interest: International trends and determinants", *Journal of International Economics* 108. Locators are from the working-paper version that was read, Federal Reserve Bank of San Francisco Working Paper 2016-11, December 2016 (`https://www.frbsf.org/wp-content/uploads/wp2016-11.pdf`); the page numbers of the journal version are not established:
   - natural rate as trend growth plus other determinants, r*(t) = g(t) + z(t): Eq. (6), p. 5;
   - output gap driven by the real short-term rate less the natural rate: Eq. (4), p. 5;
@@ -133,7 +134,7 @@ The chart has two panels, each with a single axis. The top panel shows the base 
 - [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
 - [ ] Page locators of the 2002 Grinold and Kroner note itself; Campbell and Shiller (1998), Holston, Laubach and Williams, Himmelberg, Mayer and Sinai, Cashin, McDermott and Scott (working-paper versions), Erb and Harvey (2013) and Grinold, Kroner and Siegel (2011) are done.
 - [ ] Decide whether `real_price_reversion` deflates commodities by CPI or by a manufactures unit value index, as Cashin, McDermott and Scott (1999, Appendix II) do; the anchor and its long-run mean need the same deflator.
-- [ ] A cited source for the earnings yield against the real bond yield.
+- [ ] A read source on how well the excess CAPE yield forecasts 10-year real returns; the definition is now cited (Shiller `ie_data.xls`, column Q).
 - [ ] Decide whether the housing anchor moves from the long-run mean of rent-to-price to the user-cost multiple 1/u (Himmelberg, Mayer and Sinai 2005); the user-cost inputs then need cited sources.
 - [ ] Partial reversion (a fraction of the gap closed by year H) as a scenario input, once a published reversion speed is cited.
 - [ ] Equity growth from a cited long-run real earnings series instead of a caller input.
