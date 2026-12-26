@@ -5,13 +5,17 @@ on:
     branches: [main]
     paths:
       - 'src/**'
-      - 'docs/api/**'
+      - 'docs/**'
       - 'mkdocs.yml'
+      - 'mkdocs.pages.yml'
+      - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'src/**'
-      - 'docs/api/**'
+      - 'docs/**'
       - 'mkdocs.yml'
+      - 'mkdocs.pages.yml'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 jobs:
@@ -34,3 +38,8 @@ jobs:
 
       - name: Build docs
         run: uv run --group docs mkdocs build --strict
+
+      # The published site (pages.yml) is built from this config; docs_dir is
+      # docs/api, so a link out of docs/api is broken there only.
+      - name: Build the Pages docs
+        run: uv run --group docs mkdocs build --strict -f mkdocs.pages.yml -d site-pages

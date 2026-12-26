@@ -11,7 +11,7 @@ Two independent capabilities that are most useful together:
   so anything visible on the drawing — a building, a pavement edge, a detention basin —
   can be measured in feet rather than scaled by eye.
 
-See the [parcel measurement guide](../guides/parcel-measurement.md) for the end-to-end
+See the [parcel measurement guide](https://github.com/vamseeachanta/assethold/blob/main/docs/guides/parcel-measurement.md) for the end-to-end
 workflow, the verification steps that matter, and the failure modes.
 
 !!! warning "Check the registration before trusting a measurement"
