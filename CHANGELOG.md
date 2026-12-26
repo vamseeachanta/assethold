@@ -7,4 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-<!-- New entries are prepended by scripts/release/cut-release.sh -->
+## [Unreleased]
+
+Changes merged since the repository was published on 25 Dec 2026 with code and abstracted data only. The last number on each line is the pull request; an earlier number names the issue the change belongs to. New entries go here by hand; no release script exists in this repository yet.
+
+### Added
+
+- logging: appliance and portfolio reports CLIs configure logging first (part of #14) (#79)
+- options, market_alerts: screening_status summary per run (part of #29) (#80)
+- public_data: Federal Reserve Board H.15 rate provider, terms read (part of #42) (#78)
+- factor_model: read French Data Library factor CSVs (part of #6) (#77)
+- projection: per-symbol variance drivers from the historical covariance matrix (part of #13) (#74)
+- logging: daily-strategy CLI and watchlist runner configure logging first (part of #14) (#75)
+- asset_value: contrast report, Markdown and HTML, from the projection (part of #45) (#76)
+- multifamily: rent roll, going-in cap rate and expense ratios (closes #15) (#70)
+- projection: terminal outlook table with the caveats (part of #13) (#64)
+- factor_model: Newey-West (HAC) standard errors (part of #6) (#65)
+- cli: python -m assethold sets up logging before the engine (part of #14) (#62)
+- market_hours: extended-hours window and bell buffer keywords (part of #20) (#58)
+- factor_model: Fama-French 3- and 5-factor regression (part of #6) (#59)
+- risk_metrics: screening_status summary per run (part of #29) (#57)
+- asset_value: fundamental anchors, 10-year real ranges and chart per asset class (part of #44) (#56)
+- multifamily: Class A/B LP share classes (part of #18) (#46)
+- signals: wire insider flags into WatchlistRunner (#22) (#48)
+- projection: moving-block bootstrap model for the outlook bands (part of #13) (#52)
+- public_data: FRED and Stooq providers behind one interface (part of #42) (#53)
+- asset_classes: real total-return indexes with a source sidecar (part of #43) (#55)
+- logging: log directory and levels as inputs (part of #14) (#40)
+
+### Fixed
+
+- public_data: FRED fetch works again; annual tables keep complete years only (part of #43) (#66)
+- assethold console script; add write_summary (part of #29) (#47)
+- typing: six more files on the blocking mypy list (part of #14) (#49)
+- multifamily: cash-flow chart bars start at year 0 (part of #15) (#50)
+
+### Documentation
+
+- data-format pages for Fidelity CSV, market-data caches and daily_strategy.yaml (part of #16) (#82)
+- signals: cite public issue #21 for the cache-TTL wiring (closes #21) (#72)
+- point the render-charts decision memo and plan at #23, not public #44 (closes #23) (#69)
+- data_sources: FRED terms, rate limit and history read from the source (part of #42) (#67)
+- multifamily: status notes replace the stale TODO block (part of #18) (#63)
+- add the repository Objective section to AGENTS.md and README.md (#60) (#61)
+- READMEs for four sub-modules (part of #16) (#54)
+
+### Tests
+
+- repo: every tracked Python file parses (closes #24) (#73)
+- ci: guard that every workflow job can resolve the assetutilities sibling (#38) (#71)
+- conftest: markers from test location, not name substrings (#37) (#51)
+
