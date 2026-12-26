@@ -82,8 +82,10 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
     best, worst = max(names, key=base.get), min(names, key=base.get)
     gb, gw = (1 + base[best] / 100) ** horizon, (1 + base[worst] / 100) ** horizon
     w_best = gb / (gb + gw)
-    with_income = [n for n in names if by[(n, "base")]["income_yield_pct_per_yr"] > 0]
-    no_income = [n for n in names if n not in with_income]
+    inc = {n: by[(n, "base")]["income_yield_pct_per_yr"] for n in names}
+    with_income = [n for n in names if inc[n] > 0]
+    negative_income = [n for n in names if inc[n] < 0]
+    no_income = [n for n in names if inc[n] == 0]
     h = f"{horizon:g}"
 
     if "cash" in summary:
@@ -102,8 +104,21 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
     if no_income:
         income_ev += (" Classes with none rest on the price alone: "
                       + ", ".join(f"{n} ({_pct(base[n])} %/yr base)" for n in no_income) + ".")
+    if negative_income:
+        income_ev += (" Real income below zero (inflation above the yield): "
+                      + ", ".join(f"{n} ({_pct(inc[n])} %/yr)" for n in negative_income) + ".")
 
     lname, lscen, lval = lowest
+    # Half the position borrowed at no real cost and held, not rebalanced, for the horizon:
+    # equity at the end is 2 x (asset growth) - 1 of the starting equity.
+    equity_end = 2.0 * (1.0 + lval / 100.0) ** horizon - 1.0
+    if equity_end > 0.0:
+        lev_ev = (f"borrowing half the position at no real cost and holding it for {h} years leaves "
+                  f"equity of {equity_end:.3f} of the start, {_pct((equity_end ** (1.0 / horizon) - 1.0) * 100.0)} "
+                  "%/yr; the cost of the loan comes off on top.")
+    else:
+        lev_ev = (f"borrowing half the position at no real cost and holding it for {h} years loses all the "
+                  "equity: the loan is larger than the asset at the end.")
     return [
         "- **Know your real return after inflation, fees and tax.** Evidence: from the base to the "
         f"higher-inflation scenario the largest change is {drop}, {_pct(base[drop])} to "
@@ -120,8 +135,7 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
         f"years, an even split of the two drifts to {w_best:.3f} / {1 - w_best:.3f}.",
         f"- **Prefer assets with real income.** Evidence: {income_ev}",
         "- **Avoid leverage you cannot carry through the worst scenario.** Evidence: the lowest real "
-        f"return in Table 1 is {_pct(lval)} %/yr ({lname}, {SCENARIO_LABELS[lscen]}); borrowing half "
-        f"the position doubles that to {_pct(2 * lval)} %/yr, and the cost of the loan comes off on top.",
+        f"return in Table 1 is {_pct(lval)} %/yr ({lname}, {SCENARIO_LABELS[lscen]}); {lev_ev}",
     ]
 
 
