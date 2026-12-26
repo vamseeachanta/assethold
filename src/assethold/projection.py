@@ -40,6 +40,9 @@ project_value           -- High-level projection -> ProjectionResult
 project_horizons        -- Multi-horizon outlook table
 fan_chart_spec          -- Structured spec the plotting layer consumes
 format_outlook_table    -- Terminal outlook table with the caveats
+return_covariance       -- Sample covariance matrix of the per-symbol returns
+variance_drivers        -- Per-symbol contribution to the portfolio variance
+format_variance_drivers_table -- Terminal table of the variance drivers
 OUTLOOK_CAVEATS         -- Caveats printed under every outlook table
 HORIZON_TRADING_DAYS    -- Standard horizon -> trading-day mapping
 ProjectionResult        -- Dataclass with bands, terminal pcts, sample paths
@@ -47,6 +50,7 @@ ProjectionResult        -- Dataclass with bands, terminal pcts, sample paths
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence
@@ -524,4 +528,200 @@ def format_outlook_table(
     seed = "unseeded" if first.seed is None else f"seed {first.seed}"
     lines += ["", f"Model: {first.model}, {seed}", "", "Caveats:"]
     lines += [f"- {c}" for c in OUTLOOK_CAVEATS]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Per-symbol variance drivers (issue #13)
+# ---------------------------------------------------------------------------
+
+# Caveats printed under every variance-driver table (issue #13).
+VARIANCE_DRIVER_CAVEATS: tuple[str, ...] = (
+    "Shares are historical risk contributions, not forecasts of which holding will move",
+    "Covariance is estimated from the dates every symbol has, so a short common history "
+    "dominates the estimate",
+    "A negative share means the holding offset the rest of the portfolio over this history",
+    "The annual range is a volatility multiple, not a probability interval; returns are not normal",
+    "Weights are the caller's and are held constant; transactions and dividends are not modelled",
+)
+
+
+def return_covariance(
+    returns_by_symbol: Mapping[str, pd.Series],
+    min_observations: int = 2,
+) -> pd.DataFrame:
+    """Sample covariance matrix (ddof=1) of daily simple returns.
+
+    Symbols are aligned on the dates every one of them has (inner join),
+    as :func:`portfolio_returns` does, and the column order follows
+    ``returns_by_symbol``.
+
+    Raises ``ValueError`` when the mapping is empty or when fewer than
+    ``min_observations`` common dates remain.
+    """
+    if not returns_by_symbol:
+        raise ValueError("returns_by_symbol must be non-empty")
+    frame = pd.DataFrame(dict(returns_by_symbol)).dropna()
+    if len(frame) < min_observations:
+        raise ValueError(
+            f"{len(frame)} common dated observations across "
+            f"{list(returns_by_symbol)}; at least {min_observations} are needed"
+        )
+    return frame.cov(ddof=1)
+
+
+def variance_drivers(
+    returns_by_symbol: Mapping[str, pd.Series],
+    weights: Optional[Mapping[str, float]] = None,
+    top_n: Optional[int] = None,
+    range_z: float = 1.0,
+    trading_days_per_year: int = TRADING_DAYS_PER_YEAR,
+) -> dict[str, Any]:
+    """Break the portfolio variance down by symbol (issue #13 variance drivers).
+
+    Uses the standard risk-contribution decomposition of a linear
+    portfolio: with weights ``w`` and covariance matrix ``S``, the
+    portfolio variance is ``w' S w`` and symbol ``i`` contributes
+    ``w_i (S w)_i``, that is its weight times its covariance with the
+    portfolio. The contributions sum to the portfolio variance exactly,
+    so the shares sum to 1. A symbol that moved against the rest of the
+    portfolio takes a negative share.
+
+    Parameters
+    ----------
+    returns_by_symbol:
+        Daily *simple* returns per symbol, aligned on their common dates.
+    weights:
+        Portfolio weights; equal weight by default, normalised to sum to 1.
+    top_n:
+        Keep only the ``top_n`` largest shares in ``drivers``; the
+        portfolio figures still describe the whole portfolio.
+    range_z:
+        Volatility multiple behind ``annual_range_pct`` (1.0 gives one
+        annualised standard deviation).
+    trading_days_per_year:
+        Annualisation factor for daily volatility.
+
+    Returns a dict with the portfolio variance and annualised volatility,
+    the weights used, the number of common observations, and ``drivers``:
+    one entry per symbol with its weight, annualised volatility, annual
+    range in percent, correlation with the portfolio, variance
+    contribution and share, ranked by share.
+    """
+    symbols_in = list(returns_by_symbol)
+    if len(symbols_in) < 2:
+        raise ValueError(
+            "variance_drivers needs at least two symbols; "
+            f"got {len(symbols_in)}"
+        )
+    if top_n is not None and int(top_n) < 1:
+        raise ValueError("top_n must be >= 1")
+    if not float(range_z) > 0:
+        raise ValueError("range_z must be positive")
+    if int(trading_days_per_year) < 1:
+        raise ValueError("trading_days_per_year must be >= 1")
+
+    cov = return_covariance(returns_by_symbol)
+    symbols = list(cov.columns)
+
+    if weights is None:
+        w = np.full(len(symbols), 1.0 / len(symbols))
+    else:
+        w = np.array([float(weights.get(sym, 0.0)) for sym in symbols], dtype=float)
+        if np.any(w < 0):
+            raise ValueError("weights must not be negative")
+        total = w.sum()
+        if total <= 0:
+            raise ValueError("weights must sum to a positive number")
+        w = w / total
+
+    cov_values = cov.values
+    cov_with_portfolio = cov_values @ w          # (S w)_i
+    contributions = w * cov_with_portfolio       # w_i (S w)_i
+    portfolio_variance = float(w @ cov_with_portfolio)
+    if portfolio_variance <= 0:
+        raise ValueError(
+            "portfolio variance is zero over the common history; "
+            "variance shares are not defined"
+        )
+    portfolio_sigma_daily = math.sqrt(portfolio_variance)
+    annual = math.sqrt(int(trading_days_per_year))
+
+    drivers: list[dict[str, Any]] = []
+    for i, symbol in enumerate(symbols):
+        sigma_daily = math.sqrt(max(float(cov_values[i, i]), 0.0))
+        sigma_annual = sigma_daily * annual
+        corr = (
+            float(cov_with_portfolio[i]) / (sigma_daily * portfolio_sigma_daily)
+            if sigma_daily > 0
+            else 0.0
+        )
+        drivers.append({
+            "symbol": symbol,
+            "weight": float(w[i]),
+            "volatility_daily": sigma_daily,
+            "volatility_annual": sigma_annual,
+            "annual_range_pct": 100.0 * float(range_z) * sigma_annual,
+            "correlation_with_portfolio": corr,
+            "variance_contribution": float(contributions[i]),
+            "variance_share": float(contributions[i]) / portfolio_variance,
+        })
+
+    drivers.sort(key=lambda d: d["variance_share"], reverse=True)
+    for rank, driver in enumerate(drivers, 1):
+        driver["rank"] = rank
+    kept = drivers if top_n is None else drivers[: int(top_n)]
+
+    return {
+        "symbols": symbols,
+        "weights": {sym: float(w[i]) for i, sym in enumerate(symbols)},
+        "observations": int(len(pd.DataFrame(dict(returns_by_symbol)).dropna())),
+        "portfolio_variance_daily": portfolio_variance,
+        "portfolio_volatility_daily": portfolio_sigma_daily,
+        "portfolio_volatility_annual": portfolio_sigma_daily * annual,
+        "range_z": float(range_z),
+        "trading_days_per_year": int(trading_days_per_year),
+        "drivers": kept,
+        "symbols_omitted": len(drivers) - len(kept),
+        "method": (
+            "risk contribution w_i (S w)_i of the sample covariance matrix S (ddof=1); "
+            "contributions sum to the portfolio variance w' S w"
+        ),
+        "caveats": list(VARIANCE_DRIVER_CAVEATS),
+    }
+
+
+def format_variance_drivers_table(
+    drivers: Mapping[str, Any],
+    title: str = "Biggest variance drivers",
+) -> str:
+    """Render :func:`variance_drivers` output as a terminal table."""
+    rows = list(drivers["drivers"])
+    if not rows:
+        raise ValueError("no drivers to render")
+    z = float(drivers["range_z"])
+    width = max(len(str(r["symbol"])) for r in rows)
+    lines = [
+        f"{title} (over {drivers['observations']} common dated observations)",
+        "",
+        f"{'Symbol'.ljust(width)}  {'Weight':>7}  {'Share':>7}  "
+        f"{'Annual range':>13}  {'Corr':>6}",
+    ]
+    for r in rows:
+        lines.append(
+            f"{str(r['symbol']).ljust(width)}  {r['weight'] * 100:6.1f}%  "
+            f"{r['variance_share'] * 100:6.1f}%  "
+            f"{'+/-' + format(r['annual_range_pct'], '.1f') + '%':>13}  "
+            f"{r['correlation_with_portfolio']:6.2f}"
+        )
+    if drivers.get("symbols_omitted"):
+        lines.append(f"({drivers['symbols_omitted']} further symbol(s) not shown)")
+    lines += [
+        "",
+        f"Portfolio volatility: {drivers['portfolio_volatility_annual'] * 100:.1f}% annualised; "
+        f"annual range at z = {z:g}",
+        "",
+        "Caveats:",
+    ]
+    lines += [f"- {c}" for c in VARIANCE_DRIVER_CAVEATS]
     return "\n".join(lines)
