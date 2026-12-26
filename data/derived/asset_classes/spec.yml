@@ -2,31 +2,40 @@
 # Rebuild: python scripts/data/build_asset_class_real_values.py
 # Series ids follow docs/data_sources.md (issue #42). Only asset classes whose
 # source is chosen there are listed; the others are not established yet.
+# Each series names its provider: bls (BlsSeriesProvider) or fhfa
+# (FhfaHpiSeriesProvider), both the original publishers.
 retrieval_note: >-
-  No table is committed. The rebuild ran against fred.stlouisfed.org on
-  25 Dec 2026 (50 annual rows, 1975 to 2024), but the FRED Services Terms of
-  Use (https://fred.stlouisfed.org/legal/, read 25 Dec 2026) bar copying,
-  distributing or incorporating FRED Content, data and compilations
-  included, in another database without the Bank's written permission, so
-  FRED output is not established as redistributable here. Tables come from
-  the original publishers (BLS for CPI-U, FHFA for the house price index)
-  once their terms are read. Only complete calendar years are kept: FRED
-  holds no CPIAUCSL value for October 2025, so a 2025 CPI annual mean is
-  not established.
+  No table is committed yet: the BLS Public Data API v1 refused the rebuild
+  on 26 Dec 2026 (08:31Z, daily request threshold reached), so CPI-U for
+  1985 onward was not fetched. The FHFA file answered.
+  Tables come from the original publishers, not from FRED: the FRED Services
+  Terms of Use (https://fred.stlouisfed.org/legal/, read 25 Dec 2026) bar
+  distributing FRED Content without the Bank's written permission. BLS and
+  FHFA are agencies of the US Government; 17 U.S.C. 105
+  (https://www.law.cornell.edu/uscode/text/17/105, read 26 Dec 2026) gives no
+  copyright protection to a work of the US Government. Neither agency's own
+  terms page was read: bls.gov answered 403 to the build network on 26 Dec
+  2026, and no FHFA terms page was found. Only complete calendar years are
+  kept: BLS holds no CPI-U value for October 2025, so a 2025 CPI annual mean
+  is not established.
 asset_classes:
   - asset_class: us_residential_real_estate
-    description: US house prices, FHFA all-transactions index via FRED
+    description: US house prices, FHFA quarterly all-transactions index (USA), deflated by BLS CPI-U
     price:
-      series_id: USSTHPI
-      source: FRED (publisher FHFA)
-      url: https://fred.stlouisfed.org/series/USSTHPI
+      series_id: USA
+      provider: fhfa
+      source: FHFA House Price Index, quarterly all-transactions, US and census divisions (USA 1980 Q1 = 100)
+      url: https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_us_and_census.csv
     income: null
     income_note: >-
       price index only; rents are not included because no rent-to-price
       source is chosen in docs/data_sources.md
     deflator:
-      series_id: CPIAUCSL
-      source: FRED (publisher BLS, CPI-U)
-      url: https://fred.stlouisfed.org/series/CPIAUCSL
+      series_id: CUUR0000SA0
+      provider: bls
+      source: BLS CPI-U, US city average, all items, not seasonally adjusted (1982-84 = 100), Public Data API v1
+      url: https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SA0
     units: real house price index, base 100 at the first year, money of the first year
-    licence: not established; check the FRED series page copyright note before publishing
+    licence: >-
+      public domain in the US: work of a US Government agency (17 U.S.C. 105);
+      the agency's own terms page was not read

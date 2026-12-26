@@ -14,6 +14,11 @@ Implementations:
 * :class:`StooqPriceProvider` reads the Stooq daily CSV download.
 * :class:`FedH15SeriesProvider` reads H.15 interest rates from the Federal
   Reserve Board's Data Download Program, the original publisher.
+* :class:`BlsSeriesProvider` reads BLS series (CPI-U) from the BLS Public
+  Data API v1, the original publisher; no key is needed.
+* :class:`FhfaHpiSeriesProvider` reads the FHFA quarterly all-transactions
+  house price index file for the US and census divisions, the original
+  publisher.
 * :class:`FixtureSeriesProvider` and :class:`FixturePriceProvider` serve
   in-memory data for tests and offline runs.
 
@@ -28,7 +33,9 @@ the stock-data cache and fallback pipeline (``modules/stocks/cache.py``).
 
 from __future__ import annotations
 
+import datetime as dt
 import io
+import json
 import re
 import urllib.request
 from typing import Callable, Mapping, Optional, Protocol, runtime_checkable
@@ -52,10 +59,24 @@ H15_PACKAGES = {
     "treasury_constant_maturities": "bf17364827e38702b42a58cf8eaa3f78",
 }
 
+# BLS Public Data API v1 (no key). Its reply to a longer span says "Year range
+# has been reduced to the system-allowed limit of 10 years" (observed 26 Dec
+# 2026), so the provider asks for 10-year windows.
+BLS_API_V1_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+BLS_MAX_YEARS = 10
+# FHFA quarterly all-transactions index, US and census divisions; no header
+# row, columns place, year, quarter, index (USA 1980 Q1 = 100.00). Read 26 Dec
+# 2026 from https://www.fhfa.gov/data/hpi ("Quarterly All-Transactions Indexes").
+FHFA_HPI_AT_US_CENSUS_URL = (
+    "https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_us_and_census.csv"
+)
+
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
 
 _SERIES_ID_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.^-]+$")
+_BLS_SERIES_RE = re.compile(r"^[A-Z0-9]+$")
+_FHFA_PLACE_RE = re.compile(r"^[A-Z_]+$")
 _DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]$")
 _TTL_SERIES = 24 * 3600  # economic series update daily at most
 
@@ -63,6 +84,21 @@ _TTL_SERIES = 24 * 3600  # economic series update daily at most
 # FRED drops requests whose User-Agent is a bare token (no reply, read
 # timeout; observed 25 Dec 2026) and answers the "product/version (+url)" form.
 USER_AGENT = "assethold/0.1 (+https://github.com/vamseeachanta/assethold)"
+
+
+PostJson = Callable[[str, dict], str]
+
+
+def urllib_post_json(url: str, payload: dict, timeout: float = 30.0) -> str:
+    """Default poster: HTTPS POST of a JSON body, no credentials, no cookies."""
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https URL
+        return resp.read().decode("utf-8")
 
 
 def urllib_fetch_text(url: str, timeout: float = 30.0) -> str:
@@ -165,6 +201,105 @@ def parse_fed_ddp_csv(text: str, series_id: str) -> pd.Series:
         name=series_id,
     )
     return s.sort_index()
+
+
+def parse_bls_json(text: str, series_id: str) -> pd.Series:
+    """Parse a BLS Public Data API reply into a monthly series (first of month).
+
+    A reply whose status is not ``REQUEST_SUCCEEDED`` is refused with the
+    API's message. Only periods ``M01`` to ``M12`` are kept (``M13`` is an
+    annual average). A value that is not a number (BLS writes ``-`` for a
+    month not collected) becomes NaN.
+    """
+    try:
+        reply = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"BLS reply for {series_id} is not JSON: {exc}") from exc
+    if reply.get("status") != "REQUEST_SUCCEEDED":
+        raise ValueError(f"BLS request failed: {reply.get('status')}: {reply.get('message')}")
+    series = [s for s in reply.get("Results", {}).get("series", []) if s.get("seriesID") == series_id]
+    if not series:
+        raise ValueError(f"BLS reply has no series {series_id}")
+    dates, values = [], []
+    for item in series[0].get("data", []):
+        period = str(item.get("period", ""))
+        if not re.match(r"^M(0[1-9]|1[0-2])$", period):
+            continue
+        dates.append(pd.Timestamp(year=int(item["year"]), month=int(period[1:]), day=1))
+        values.append(pd.to_numeric(item.get("value"), errors="coerce"))
+    s = pd.Series(values, index=pd.DatetimeIndex(dates, name="date"), name=series_id, dtype=float)
+    return s.sort_index()
+
+
+def parse_fhfa_hpi_csv(text: str, place: str) -> pd.Series:
+    """Parse the FHFA all-transactions US and census file for one place.
+
+    Rows are ``place, year, quarter, index`` with no header. Each quarter is
+    dated at its first day (1975 Q1 -> 1975-01-01), as FRED dates ``USSTHPI``.
+    """
+    df = pd.read_csv(io.StringIO(text), header=None, names=["place", "year", "quarter", "index"])
+    rows = df[df["place"] == place]
+    if rows.empty:
+        raise ValueError(f"FHFA file has no place {place}; places: {sorted(df['place'].unique())}")
+    dates = [
+        pd.Timestamp(year=int(y), month=3 * int(q) - 2, day=1)
+        for y, q in zip(rows["year"], rows["quarter"])
+    ]
+    s = pd.Series(
+        pd.to_numeric(rows["index"], errors="coerce").to_numpy(dtype=float),
+        index=pd.DatetimeIndex(dates, name="date"),
+        name=place,
+    )
+    return s.sort_index()
+
+
+class BlsSeriesProvider:
+    """BLS series (for example ``CUUR0000SA0``, CPI-U, US city average,
+    all items, not seasonally adjusted, 1982-84 = 100) through the key-free
+    Public Data API v1, one request per 10-year window."""
+
+    def __init__(
+        self,
+        post_json: PostJson = urllib_post_json,
+        first_year: int = 1913,
+        last_year: Optional[int] = None,
+    ):
+        self._post = post_json
+        self._first = first_year
+        self._last = last_year if last_year is not None else dt.date.today().year
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if not _BLS_SERIES_RE.match(series_id):
+            raise ValueError(f"invalid BLS series id: {series_id!r}")
+        first = max(self._first, pd.Timestamp(start).year) if start else self._first
+        last = min(self._last, pd.Timestamp(end).year) if end else self._last
+        parts = []
+        for y0 in range(first, last + 1, BLS_MAX_YEARS):
+            y1 = min(y0 + BLS_MAX_YEARS - 1, last)
+            payload = {"seriesid": [series_id], "startyear": str(y0), "endyear": str(y1)}
+            parts.append(parse_bls_json(self._post(BLS_API_V1_URL, payload), series_id))
+        s = pd.concat(parts) if parts else pd.Series(dtype=float, name=series_id)
+        s = s[~s.index.duplicated(keep="first")].sort_index()
+        s.name = series_id
+        return _slice_series(s, start, end)
+
+
+class FhfaHpiSeriesProvider:
+    """FHFA quarterly all-transactions house price index; ``series_id`` is the
+    place code of the US and census file (``USA``, ``DV_ENC`` and so on)."""
+
+    def __init__(self, fetch_text: FetchText = urllib_fetch_text):
+        self._fetch = fetch_text
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if not _FHFA_PLACE_RE.match(series_id):
+            raise ValueError(f"invalid FHFA place code: {series_id!r}")
+        text = self._fetch(FHFA_HPI_AT_US_CENSUS_URL)
+        return _slice_series(parse_fhfa_hpi_csv(text, series_id), start, end)
 
 
 class FredSeriesProvider:

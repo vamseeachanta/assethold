@@ -1,0 +1,52 @@
+{
+ "status": "REQUEST_SUCCEEDED",
+ "responseTime": 21,
+ "message": [
+  "Year range has been reduced to the system-allowed limit of 10 years."
+ ],
+ "Results": {
+  "series": [
+   {
+    "seriesID": "CUUR0000SA0",
+    "data": [
+     {
+      "year": "1984",
+      "period": "M12",
+      "periodName": "December",
+      "value": "105.3",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1984",
+      "period": "M11",
+      "periodName": "November",
+      "value": "105.3",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1975",
+      "period": "M02",
+      "periodName": "February",
+      "value": "52.5",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1975",
+      "period": "M01",
+      "periodName": "January",
+      "value": "52.1",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

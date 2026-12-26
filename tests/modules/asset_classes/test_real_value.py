@@ -251,3 +251,53 @@ def test_committed_spec_builds_with_fixture_provider():
         )
         assert len(table) == 3
         rv.validate_sidecar(sidecar)
+
+
+# --- Route each spec series to its publisher's provider (issue #43) ----------
+
+
+def test_routed_provider_sends_each_series_to_its_provider():
+    bls = _FixtureProvider({"CUUR0000SA0": _annual([1.0, 2.0])})
+    fhfa = _FixtureProvider({"USA": _annual([3.0, 4.0])})
+    spec = {
+        "price": {"series_id": "USA", "provider": "fhfa"},
+        "income": None,
+        "deflator": {"series_id": "CUUR0000SA0", "provider": "bls"},
+    }
+    routed = rv.SpecRoutedProvider(spec, {"bls": bls, "fhfa": fhfa})
+    assert routed.get_series("USA").tolist() == [3.0, 4.0]
+    assert routed.get_series("CUUR0000SA0").tolist() == [1.0, 2.0]
+    assert fhfa.calls == ["USA"] and bls.calls == ["CUUR0000SA0"]
+    with pytest.raises(KeyError):
+        routed.get_series("OTHER")
+
+
+def test_routed_provider_refuses_unknown_provider_name():
+    spec = {"price": {"series_id": "X", "provider": "fred"}, "deflator": {"series_id": "C", "provider": "bls"}}
+    with pytest.raises(ValueError, match="fred"):
+        rv.SpecRoutedProvider(spec, {"bls": _FixtureProvider({})})
+
+
+def test_committed_tables_match_their_sidecars_and_publishers():
+    """Every committed table agrees with its sidecar and none is built from FRED."""
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    d = root / "data/derived/asset_classes"
+    spec = yaml.safe_load((d / "spec.yml").read_text())
+    for entry in spec["asset_classes"]:
+        name = entry["asset_class"]
+        if not (d / f"{name}.csv").exists():
+            continue  # not committed until the rebuild has run (see spec retrieval_note)
+        table = pd.read_csv(d / f"{name}.csv", index_col="date")
+        meta = json.loads((d / f"{name}.json").read_text())
+        rv.validate_sidecar(meta)
+        assert meta["rows"] == len(table)
+        assert meta["first_date"] == table.index[0] and meta["last_date"] == table.index[-1]
+        assert table.iloc[0]["nominal_index"] == pytest.approx(100.0)
+        assert table.iloc[0]["real_index"] == pytest.approx(100.0)
+        for s in meta["series"]:
+            assert "fred.stlouisfed.org" not in s["url"], "FRED output is not redistributable"
