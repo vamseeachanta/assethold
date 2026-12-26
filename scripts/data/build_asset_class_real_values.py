@@ -2,7 +2,7 @@
 """Rebuild the asset-class real-value tables in data/derived/asset_classes/ (issue #43).
 
 Reads ``spec.yml`` there, fetches each series through the provider its
-``provider`` key names (``bls`` or ``fhfa``, the original publishers, from
+``provider`` key names (``bls``, ``fhfa`` or ``fedh15``, the original publishers, from
 ``assethold.modules.public_data``, issue #42), and writes ``<asset_class>.csv``
 and ``<asset_class>.json`` beside it. This makes network calls; tests do not
 run it.
@@ -33,13 +33,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_DIR)
     args = ap.parse_args(argv)
     try:
-        from assethold.modules.public_data import BlsSeriesProvider, FhfaHpiSeriesProvider
+        from assethold.modules.public_data import (
+            BlsSeriesProvider,
+            FedH15SeriesProvider,
+            FhfaHpiSeriesProvider,
+        )
     except ImportError:
         print("assethold.modules.public_data is missing (issue #42)", file=sys.stderr)
         return 2
     spec = yaml.safe_load(args.spec.read_text())
     # FHFA's all-transactions index starts in 1975; CPI-U is fetched from then.
-    providers = {"bls": BlsSeriesProvider(first_year=1975), "fhfa": FhfaHpiSeriesProvider()}
+    providers = {
+        "bls": BlsSeriesProvider(first_year=1975),
+        "fhfa": FhfaHpiSeriesProvider(),
+        "fedh15": FedH15SeriesProvider(),
+    }
     today = dt.datetime.now(dt.UTC).date().isoformat()
     for entry in spec["asset_classes"]:
         provider = SpecRoutedProvider(entry, providers)

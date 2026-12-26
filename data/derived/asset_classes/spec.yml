@@ -2,8 +2,10 @@
 # Rebuild: python scripts/data/build_asset_class_real_values.py
 # Series ids follow docs/data_sources.md (issue #42). Only asset classes whose
 # source is chosen there are listed; the others are not established yet.
-# Each series names its provider: bls (BlsSeriesProvider) or fhfa
-# (FhfaHpiSeriesProvider), both the original publishers.
+# Each series names its provider: bls (BlsSeriesProvider), fhfa
+# (FhfaHpiSeriesProvider) or fedh15 (FedH15SeriesProvider), all original
+# publishers. A price with kind: yield is a quoted yield in percent per year,
+# turned into monthly returns by bill_index_from_yields.
 retrieval_note: >-
   No table is committed yet: the BLS Public Data API v1 refused the rebuild
   on 26 Dec 2026 (08:31Z, daily request threshold reached), so CPI-U for
@@ -39,3 +41,36 @@ asset_classes:
     licence: >-
       public domain in the US: work of a US Government agency (17 U.S.C. 105);
       the agency's own terms page was not read
+  - asset_class: us_cash_tbills
+    description: >-
+      US short-term cash, a position rolled monthly at the Federal Reserve
+      H.15 3-month Treasury constant-maturity yield (investment basis),
+      deflated by BLS CPI-U
+    price:
+      series_id: RIFLGFCM03_N.B
+      kind: yield
+      provider: fedh15
+      source: >-
+        Federal Reserve Board H.15, market yield on US Treasury securities at
+        3-month constant maturity, quoted on investment basis, daily, percent
+        per year (from 1 Sep 1981, docs/data_sources.md Table 1)
+      url: https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn
+      licence: >-
+        public domain unless otherwise indicated, per the Board's disclaimer
+        (https://www.federalreserve.gov/disclaimer.htm, read 26 Dec 2026);
+        cite the Board as the source
+    income: null
+    income_note: >-
+      the yield is the whole return and is carried in the index; no separate
+      income series. Approximation: the bill's price change between purchase
+      and maturity and the quote's day count are ignored
+    deflator:
+      series_id: CUUR0000SA0
+      provider: bls
+      source: BLS CPI-U, US city average, all items, not seasonally adjusted (1982-84 = 100), Public Data API v1
+      url: https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SA0
+      licence: >-
+        public domain in the US: work of a US Government agency (17 U.S.C. 105);
+        the agency's own terms page was not read
+    units: real total-return index of rolled 3-month bills, base 100 at the first year, money of the first year
+    licence: see the price and deflator entries

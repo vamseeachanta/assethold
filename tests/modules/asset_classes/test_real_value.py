@@ -245,7 +245,13 @@ def test_committed_spec_builds_with_fixture_provider():
         ids = [entry["price"]["series_id"], entry["deflator"]["series_id"]]
         if entry.get("income"):
             ids.append(entry["income"]["series_id"])
-        provider = _FixtureProvider({i: _annual([1.0, 2.0, 3.0]) for i in ids})
+        data = {i: _annual([1.0, 2.0, 3.0]) for i in ids}
+        if entry["price"].get("kind") == "yield":
+            data[entry["price"]["series_id"]] = _daily("2000-12-01", "2004-01-30", 5.0)
+            data[entry["deflator"]["series_id"]] = pd.Series(
+                1.0, index=pd.date_range("2000-01-31", periods=48, freq="ME")
+            )
+        provider = _FixtureProvider(data)
         table, sidecar = rv.build_asset_class(
             entry, provider, retrieval_date="2026-12-25"
         )
@@ -301,3 +307,118 @@ def test_committed_tables_match_their_sidecars_and_publishers():
         assert table.iloc[0]["real_index"] == pytest.approx(100.0)
         for s in meta["series"]:
             assert "fred.stlouisfed.org" not in s["url"], "FRED output is not redistributable"
+
+
+# --- Short-term cash from a quoted bill yield (issue #43) ---------------------
+
+
+def _daily(start, end, value):
+    idx = pd.bdate_range(start, end)
+    return pd.Series(value, index=idx, dtype=float)
+
+
+def test_bill_index_from_constant_yield_compounds_monthly():
+    idx = rv.bill_index_from_yields(_daily("2000-01-03", "2001-12-31", 6.0))
+    assert idx.index[0] == pd.Timestamp("2000-01-31")
+    assert idx.iloc[0] == pytest.approx(100.0)
+    # 22 monthly returns of 6 %/12 from February to November 2001; December,
+    # the last month of yields, is not known to have ended and has no point.
+    assert idx.index[-1] == pd.Timestamp("2001-11-30")
+    assert idx.iloc[-1] == pytest.approx(100.0 * 1.005**22, rel=1e-12)
+    assert len(idx) == 23
+
+
+def test_bill_index_drops_month_in_progress():
+    # Yields up to 22 Dec 2026: December has not ended, so the index stops at
+    # the end of November.
+    idx = rv.bill_index_from_yields(_daily("2026-10-01", "2026-12-22", 4.0))
+    assert list(idx.index) == [pd.Timestamp("2026-10-31"), pd.Timestamp("2026-11-30")]
+
+
+def test_bill_return_uses_last_yield_of_previous_month():
+    y = pd.Series(
+        [12.0, float("nan"), 24.0, 0.0],
+        index=pd.to_datetime(["2001-01-10", "2001-01-31", "2001-01-30", "2001-02-27"]),
+    )
+    y["2001-03-01"] = 3.0
+    idx = rv.bill_index_from_yields(y)
+    # January's last valid yield is 24 % (30 Jan; the 31 Jan value is missing),
+    # so February earns 2 %.
+    assert idx.tolist() == pytest.approx([100.0, 102.0])
+    assert list(idx.index) == [pd.Timestamp("2001-01-31"), pd.Timestamp("2001-02-28")]
+
+
+def test_bill_index_refuses_month_without_yield():
+    y = pd.Series([5.0, 5.0], index=pd.to_datetime(["2001-01-31", "2001-03-30"]))
+    with pytest.raises(ValueError, match="2001-02"):
+        rv.bill_index_from_yields(y)
+
+
+def _bill_spec(**extra):
+    spec = {
+        "asset_class": "synthetic_cash",
+        "price": {
+            "series_id": "BILL",
+            "kind": "yield",
+            "source": "fixture",
+            "url": "https://example.org/bill",
+        },
+        "income": None,
+        "deflator": {
+            "series_id": "CPI",
+            "source": "fixture",
+            "url": "https://example.org/cpi",
+        },
+        "units": "real total-return index, base 100",
+        "licence": "synthetic",
+    }
+    spec.update(extra)
+    return spec
+
+
+def test_build_asset_class_from_bill_yield():
+    provider = _FixtureProvider(
+        {
+            "BILL": _daily("1999-12-01", "2002-03-29", 12.0),
+            "CPI": pd.Series(
+                [100.0] * 12 + [110.0] * 12 + [121.0] * 12 + [130.0] * 3,
+                index=pd.date_range("1999-01-31", periods=39, freq="ME"),
+            ),
+        }
+    )
+    table, sidecar = rv.build_asset_class(_bill_spec(), provider, retrieval_date="2026-12-26")
+    # Complete years 2000 and 2001; 1999 has one month and 2002 three.
+    assert [d.year for d in table.index] == [2000, 2001]
+    assert table["nominal_index"].tolist() == pytest.approx([100.0, 100.0 * 1.01**12])
+    assert table["real_index"].tolist() == pytest.approx([100.0, 100.0 * 1.01**12 / 1.1])
+    assert sidecar["income_included"] is True
+    assert "yield" in sidecar["method"]
+    rv.validate_sidecar(sidecar)
+
+
+def test_build_asset_class_refuses_income_with_bill_yield():
+    spec = _bill_spec(income={"series_id": "INC", "source": "f", "url": "https://example.org/i"})
+    provider = _FixtureProvider({"BILL": _daily("2000-01-03", "2000-03-31", 5.0)})
+    with pytest.raises(ValueError, match="income"):
+        rv.build_asset_class(spec, provider, retrieval_date="2026-12-26")
+
+
+def test_build_asset_class_refuses_unknown_price_kind():
+    spec = _bill_spec()
+    spec["price"]["kind"] = "spread"
+    with pytest.raises(ValueError, match="kind"):
+        rv.build_asset_class(spec, _FixtureProvider({}), retrieval_date="2026-12-26")
+
+
+def test_committed_spec_lists_h15_three_month_bill():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    spec = yaml.safe_load((root / "data/derived/asset_classes/spec.yml").read_text())
+    cash = {e["asset_class"]: e for e in spec["asset_classes"]}["us_cash_tbills"]
+    assert cash["price"]["provider"] == "fedh15"
+    assert cash["price"]["series_id"] == "RIFLGFCM03_N.B"
+    assert cash["price"]["kind"] == "yield"
+    assert cash["price"]["url"].startswith("https://www.federalreserve.gov/datadownload/")
