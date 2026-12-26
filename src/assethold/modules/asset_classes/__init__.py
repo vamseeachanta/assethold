@@ -2,6 +2,7 @@
 
 from .real_value import (
     SpecRoutedProvider,
+    bill_index_from_yields,
     build_asset_class,
     chain_returns,
     chain_total_return_index,
@@ -14,6 +15,7 @@ from .real_value import (
 
 __all__ = [
     "SpecRoutedProvider",
+    "bill_index_from_yields",
     "build_asset_class",
     "chain_returns",
     "chain_total_return_index",

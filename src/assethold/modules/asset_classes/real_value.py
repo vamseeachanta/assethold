@@ -6,6 +6,12 @@ Method
   ``I_t = I_{t-1} * (1 + r_t)``, where ``D_t`` is the income (dividends,
   coupons, rents) paid during the period ending at ``t``. With no income
   series the index is a price index, and the sidecar must say so.
+* Short-term cash from a quoted yield (``price.kind: yield`` in a spec): a
+  position rolled each month earns ``r_t = y_(t-1) / 100 / 12``, where
+  ``y_(t-1)`` is the last quoted yield (percent per year) of the previous
+  month. This is a stated approximation, not a published method: it ignores
+  the bill's price change between purchase and maturity and the day count of
+  the quote.
 * Deflation: ``real_t = nominal_t * CPI_base / CPI_t``. The base is the last
   date unless one is named. A date without a CPI value is an error, never an
   interpolation.
@@ -130,6 +136,37 @@ def chain_returns(
         raise ValueError("base_date must be earlier than the first return")
     levels = base * (1.0 + returns).cumprod()
     return pd.concat([pd.Series([base], index=[start]), levels])
+
+
+def bill_index_from_yields(yields_pct: pd.Series, base: float = 100.0) -> pd.Series:
+    """Month-end level of a bill position rolled monthly at the quoted yield.
+
+    ``yields_pct`` is a dated yield in percent per year (daily or monthly;
+    missing values are dropped). The month ``t`` return is the last valid
+    yield of month ``t-1`` divided by 1200. The index is ``base`` at the end
+    of the first month. The last month of yields gets no point: its end is
+    not known to have passed (a month in progress is never dated at its
+    end). A month with no valid yield is an error, never an interpolation.
+    """
+    y = _check_series(yields_pct, "yields_pct").dropna()
+    if y.empty:
+        raise ValueError("yields_pct has no valid value")
+    by_month = y.groupby(y.index.to_period("M")).last()
+    full = pd.period_range(by_month.index[0], by_month.index[-1], freq="M")
+    missing = full.difference(by_month.index)
+    if len(missing):
+        raise ValueError(
+            f"no yield in {len(missing)} month(s), first {missing[0]}; a gap is not interpolated"
+        )
+    if len(by_month) < 2:
+        raise ValueError("yields_pct needs yields in at least two months")
+    # Drop the last month: a yield observed in month t+1 shows that t ended.
+    by_month = by_month.iloc[:-1]
+    month_end = by_month.index.to_timestamp(how="end").normalize()
+    if len(by_month) == 1:
+        return pd.Series([base], index=month_end)
+    returns = pd.Series(by_month.to_numpy()[:-1] / 1200.0, index=month_end[1:])
+    return chain_returns(returns, base=base, base_date=str(month_end[0].date()))
 
 
 def chain_total_return_index(
@@ -304,8 +341,15 @@ def build_asset_class(
     ``short_history`` and ``description``.
     """
     licence = str(spec.get("licence", ""))
-    price = provider.get_series(spec["price"]["series_id"], start, end)
+    kind = spec["price"].get("kind", "level")
+    if kind not in ("level", "yield"):
+        raise ValueError(f"price kind must be 'level' or 'yield', not {kind!r}")
     income_spec = spec.get("income")
+    if kind == "yield" and income_spec:
+        raise ValueError("a yield price carries its own income; give no income series")
+    price = provider.get_series(spec["price"]["series_id"], start, end)
+    if kind == "yield":
+        price = bill_index_from_yields(price)
     income = (
         provider.get_series(income_spec["series_id"], start, end)
         if income_spec
@@ -339,7 +383,14 @@ def build_asset_class(
         "frequency": "annual" if annual else "monthly",
         "units": spec["units"],
         "method": (
-            "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "
+            (
+                "bill yield to returns r_t = y_(t-1)/100/12, y_(t-1) the last quoted"
+                " yield of the previous month (approximation: no price change, no"
+                " day count); then "
+                if kind == "yield"
+                else ""
+            )
+            + "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "
             "real_t = nominal_t * CPI_base / CPI_t, base = first date"
             + (
                 "; annual: last price of the year, income summed, CPI annual mean;"
@@ -349,7 +400,7 @@ def build_asset_class(
                 else ""
             )
         ),
-        "income_included": bool(income_spec),
+        "income_included": bool(income_spec) or kind == "yield",
         "income_note": spec.get("income_note", ""),
         "deflator": {k: spec["deflator"][k] for k in ("series_id", "source", "url")},
         "series": series,
