@@ -17,7 +17,8 @@ class Watchlist:
     by callers via ``load()["settings"]``. In particular
     ``settings.cache_ttl_hours`` is wired through ``watchlist_runner.main`` to
     ``StockDataSource(cache_ttl_hours=...)`` so the cache freshness TTL is
-    tunable from one config value (see issue #42; it was orphan config before).
+    tunable from one config value (see issue #21, old private #42; it was
+    orphan config before).
 
     Cache-TTL precedence for ``StockDataSource`` consumers:
 
@@ -29,7 +30,7 @@ class Watchlist:
     Note: the ``daily_strategy`` pipeline (``MarketDataFetcher``) deliberately
     does *not* read this ``settings:`` block. It owns a separate
     ``daily_strategy.yaml:price_cache_ttl_hours`` knob; merging the two is
-    tracked as a distinct deduplication concern and is out of scope for #42.
+    tracked as a distinct deduplication concern and is out of scope for #21.
     """
 
     def __init__(self, config_path: Optional[Path] = None):
