@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from assethold.logging_config import setup_logging
 from assethold.signals import dashboard
 from assethold.signals.alert_engine import AlertEngine, AlertEvent
 from assethold.signals.data_sources import StockDataSource
@@ -151,6 +152,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    setup_logging()
     args = _build_arg_parser().parse_args(argv)
 
     watchlist = Watchlist()

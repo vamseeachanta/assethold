@@ -28,6 +28,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from assethold.logging_config import setup_logging
+
 
 def _build_fetcher_kwargs(args: argparse.Namespace, config: dict) -> dict:
     """Construct MarketDataFetcher kwargs from CLI args + daily_strategy config.
@@ -105,6 +107,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    setup_logging()
     args = _parse_args(argv or sys.argv[1:])
 
     # --intraday pre-flight: fail loud if NYSE regular session is not open NOW
