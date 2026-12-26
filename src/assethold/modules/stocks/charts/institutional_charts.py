@@ -101,4 +101,4 @@ class InstitutionalCharts:
                 tickfont=dict(color="rgb(148, 103, 189)"),
             ),
         )
-        return json.dumps(fig.to_dict())
+        return fig.to_json()

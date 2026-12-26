@@ -101,7 +101,7 @@ class InsiderCharts:
             title=f"Insider Buy Cost and Volumes: {ticker}",
             yaxis_title="Cost Basis (USD)",
         )
-        return json.dumps(fig.to_dict())
+        return fig.to_json()
 
     @staticmethod
     def create_insider_sell_chart(cfg):
@@ -146,7 +146,7 @@ class InsiderCharts:
             title=f"Insider Sale Cost and Volumes: {ticker}",
             yaxis_title="Cost Basis (USD)",
         )
-        return json.dumps(fig.to_dict())
+        return fig.to_json()
 
     @staticmethod
     def create_insider_share_price_chart(cfg):
@@ -188,7 +188,7 @@ class InsiderCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return json.dumps(fig.to_dict())
+        return fig.to_json()
 
     @staticmethod
     def create_insider_relative_sale_chart(cfg):
