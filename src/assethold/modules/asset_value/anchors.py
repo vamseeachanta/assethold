@@ -128,6 +128,47 @@ def housing_rent(
     )
 
 
+def housing_user_cost(
+    *,
+    risk_free_rate: float,
+    mortgage_rate: float,
+    property_tax_rate: float,
+    income_tax_rate: float,
+    depreciation_rate: float,
+    expected_appreciation: float,
+    risk_premium: float,
+) -> float:
+    """Annual user cost of owner-occupied housing per unit of house value.
+
+    u = r_rf + omega - tau * (r_m + omega) + delta - g + gamma, from
+    Himmelberg, Mayer and Sinai (2005), FRB New York Staff Report no. 218,
+    printed page 7. Rates are nominal decimal fractions per year; ``g`` is the
+    expected nominal appreciation. A second check on ``housing_rent``: the
+    paper compares price-to-rent with 1/u rather than with its own long-run
+    mean.
+    """
+    tau = _finite("income_tax_rate", income_tax_rate)
+    if not 0.0 <= tau < 1.0:
+        raise ValueError(f"income_tax_rate must be in [0, 1), got {tau!r}")
+    omega = _finite("property_tax_rate", property_tax_rate)
+    return (
+        _rate("risk_free_rate", risk_free_rate)
+        + omega
+        - tau * (_rate("mortgage_rate", mortgage_rate) + omega)
+        + _finite("depreciation_rate", depreciation_rate)
+        - _rate("expected_appreciation", expected_appreciation)
+        + _finite("risk_premium", risk_premium)
+    )
+
+
+def equilibrium_price_to_rent(**user_cost_inputs: float) -> float:
+    """No-arbitrage price-to-rent multiple P/R = 1/u (same source, page 7)."""
+    u = housing_user_cost(**user_cost_inputs)
+    if u <= 0.0:
+        raise ValueError(f"user cost must be > 0 for a price-to-rent multiple, got {u!r}")
+    return 1.0 / u
+
+
 def real_price_reversion(
     *,
     nominal_price: float,
