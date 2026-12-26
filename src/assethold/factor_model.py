@@ -9,8 +9,9 @@ The 3-factor model uses market excess return, size and value
 1993). The 5-factor model adds profitability and investment (``RMW``,
 ``CMA``; Fama and French, J. Financial Economics 116(1), 2015). Column names
 follow the Kenneth R. French Data Library files, which hold factor returns
-as percentages; this module expects decimal returns, so divide those files
-by 100 before calling.
+as percentages; this module expects decimal returns. :func:`read_french_factors`
+reads one of those CSV files (already downloaded by the caller) and divides by
+100.
 
 The caller supplies the factor series; nothing is fetched. Standard errors
 are the classical OLS errors (homoskedastic, uncorrelated residuals) by
@@ -30,6 +31,8 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from os import PathLike
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -194,3 +197,89 @@ def fit_fama_french(
             raise ValueError("RF must have the length of returns")
         y = y - rf
     return fit_factor_model(y, factor_data, factors=_MODELS[key], cov_type=cov_type, hac_lags=hac_lags)
+
+
+_FRENCH_TABLES = ("first", "annual")
+
+
+def _french_index(keys: list[str], line_numbers: list[int]) -> pd.Index:
+    widths = {len(k) for k in keys}
+    if widths == {6}:
+        return pd.PeriodIndex([f"{k[:4]}-{k[4:]}" for k in keys], freq="M")
+    if widths == {4}:
+        return pd.PeriodIndex(keys, freq="Y")
+    if widths == {8}:
+        return pd.DatetimeIndex(pd.to_datetime(keys, format="%Y%m%d"))
+    raise ValueError(
+        "date keys must all be yyyymm, yyyy or yyyymmdd "
+        f"(lines {line_numbers[0]}-{line_numbers[-1]})"
+    )
+
+
+def read_french_factors(
+    source: str | PathLike[str],
+    table: str = "first",
+) -> pd.DataFrame:
+    """Read a Kenneth R. French Data Library factor CSV into decimal returns.
+
+    ``source`` is the text of the unzipped CSV, or a path to it (a string
+    without a line break is taken as a path); nothing is downloaded. The files hold a text preamble, then tables, each opened by a
+    header row that starts with a comma (``,Mkt-RF,SMB,HML,RF``) and closed
+    by a blank line, then a copyright line. ``table="first"`` returns the
+    first table (monthly or daily, by file); ``table="annual"`` returns the
+    table under the ``Annual Factors`` heading. Values are divided by 100.
+    The index is a monthly or yearly :class:`pandas.PeriodIndex` for
+    ``yyyymm`` or ``yyyy`` keys and a :class:`pandas.DatetimeIndex` for
+    ``yyyymmdd`` keys. A row that does not parse raises ``ValueError`` with
+    its line number; no value is filled or dropped.
+    """
+    if table not in _FRENCH_TABLES:
+        raise ValueError(f"table must be one of {_FRENCH_TABLES}, got {table!r}")
+    if isinstance(source, PathLike) or "\n" not in str(source):
+        text = Path(source).read_text(encoding="utf-8", errors="strict")
+    else:
+        text = str(source)
+    lines = text.splitlines()
+
+    tables: list[tuple[str, int]] = []  # (heading above the header row, header line index)
+    for i, line in enumerate(lines):
+        if line.startswith(","):
+            heading = ""
+            for j in range(i - 1, -1, -1):
+                if lines[j].strip():
+                    heading = lines[j].strip()
+                    break
+            tables.append((heading, i))
+    if not tables:
+        raise ValueError("no header row (a line starting with ',') found")
+
+    if table == "first":
+        header_at = tables[0][1]
+    else:
+        annual = [i for heading, i in tables if heading.lower().startswith("annual")]
+        if not annual:
+            raise ValueError("no annual table (heading 'Annual Factors') in this file")
+        header_at = annual[0]
+
+    columns = [c.strip() for c in lines[header_at].split(",")[1:]]
+    keys: list[str] = []
+    rows: list[list[float]] = []
+    numbers: list[int] = []
+    for i in range(header_at + 1, len(lines)):
+        line = lines[i]
+        if not line.strip():
+            break
+        fields = [f.strip() for f in line.split(",")]
+        lineno = i + 1
+        if len(fields) != len(columns) + 1 or not fields[0].isdigit():
+            raise ValueError(f"line {lineno}: expected a date key and {len(columns)} values")
+        try:
+            values = [float(f) / 100.0 for f in fields[1:]]
+        except ValueError as exc:
+            raise ValueError(f"line {lineno}: non-numeric value") from exc
+        keys.append(fields[0])
+        rows.append(values)
+        numbers.append(lineno)
+    if not rows:
+        raise ValueError(f"line {header_at + 1}: header row has no data rows")
+    return pd.DataFrame(rows, index=_french_index(keys, numbers), columns=columns)
