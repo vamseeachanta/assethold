@@ -20,11 +20,11 @@ Rates are decimal fractions per year in code and percent per year in the output 
 | Gold, commodities | `real_price_reversion` | price deflated by CPI against its long-run mean real price | real price / mean − 1 | carry yield; real drift of the anchor |
 | Cash | `cash_tbill` | T-bill yield against inflation (exact Fisher relation) | none | the real T-bill yield; no reversion |
 
-Method sources. These are bibliographic references. The papers were not read from the cloud network, so equation and page locators are not established:
+Method sources. Two papers were read on 26 Dec 2026 from their public working-paper versions, and their locators are given below. The other papers were not read (scanned copies without a text layer, or hosts that refused the cloud network), so their equation and page locators are not established:
 
 - CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2).
-- Neutral real rate: Holston, K., Laubach, T. and Williams, J. C. (2017), "Measuring the natural rate of interest: International trends and determinants", *Journal of International Economics* 108.
-- Rent-to-price as the housing anchor: Himmelberg, C., Mayer, C. and Sinai, T. (2005), "Assessing High House Prices: Bubbles, Fundamentals and Misperceptions", *Journal of Economic Perspectives* 19(4).
+- Neutral real rate: Holston, K., Laubach, T. and Williams, J. C. (2017), "Measuring the natural rate of interest: International trends and determinants", *Journal of International Economics* 108. Read as Federal Reserve Bank of San Francisco Working Paper 2016-11 (December 2016): the natural rate r\* = g + z, Eq. (6), printed page 5 (PDF page 7), with the IS and Phillips-curve equations (4) and (5) on the same page. The paper estimates r\*; this module takes the neutral real rate as a caller input and does not estimate it.
+- Housing: Himmelberg, C., Mayer, C. and Sinai, T. (2005), "Assessing High House Prices: Bubbles, Fundamentals and Misperceptions", *Journal of Economic Perspectives* 19(4). Read as Federal Reserve Bank of New York Staff Report no. 218 (September 2005): the user cost u = r_rf + ω − τ(r_m + ω) + δ − g + γ and the no-arbitrage price-to-rent multiple P/R = 1/u, printed page 7 (PDF page 9), unnumbered; the worked illustration (user cost 5.0 %, multiple 20) on printed pages 7 to 8 and the rate-cut case (4.6 %, 21.9) on printed page 8 (PDF page 10). The paper argues that price-to-rent compared with its own long-run mean can mislead when user costs change (printed page 7). The `housing_rent` anchor still uses the long-run mean; `housing_user_cost` and `equilibrium_price_to_rent` give the paper's 1/u multiple as a separate check and reproduce both printed cases.
 - Gold against CPI: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", *Financial Analysts Journal* 69(4).
 - Real commodity price reversion: Cashin, P., McDermott, C. J. and Scott, A. (2002), "Booms and slumps in world commodity prices", *Journal of Development Economics* 69(1).
 - Building-block return decomposition: Grinold, R. and Kroner, K. (2002), "The Equity Risk Premium", *Investment Insights* 5(3), Barclays Global Investors.
@@ -79,7 +79,8 @@ The chart has two panels, each with a single axis. The top panel shows the base 
 ## Continual improvement
 
 - [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
-- [ ] Read the method papers and add equation and page locators.
+- [ ] Read the remaining method papers (Campbell and Shiller 1998, Erb and Harvey 2013, Cashin, McDermott and Scott 2002, Grinold and Kroner 2002) and add equation and page locators.
+- [ ] Decide whether the housing anchor moves from the long-run mean of rent-to-price to the user-cost multiple 1/u (Himmelberg, Mayer and Sinai 2005); the user-cost inputs then need cited sources.
 - [ ] Partial reversion (a fraction of the gap closed by year H) as a scenario input, once a published reversion speed is cited.
 - [ ] Equity growth from a cited long-run real earnings series instead of a caller input.
 - [ ] Ranges from historical dispersion of 10-year real returns, alongside the scenario whiskers.

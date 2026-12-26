@@ -183,3 +183,55 @@ def test_chart_written(tmp_path):
     out = tmp_path / "asset_value.png"
     chart.write_chart(projection.project_from_file(FIXTURE), out, source_note="SYNTHETIC fixture")
     assert out.exists() and out.stat().st_size > 1000
+
+
+# --- housing user cost (Himmelberg, Mayer and Sinai 2005) -------------------
+# Source: FRB New York Staff Report no. 218 (September 2005), printed page 7
+# (PDF page 9): u = r_rf + omega - tau*(r_m + omega) + delta - g + gamma, and
+# P/R = 1/u. The illustration on printed pages 7-8 (PDF pages 9-10) takes
+# r_rf 4.5 %, r_m 5.5 %, delta 2.5 %, tau 25 %, omega 1.5 %, gamma 2.0 % and
+# g 3.8 % and reports a user cost of "5.0 percent" and a multiple of 20.
+
+HMS_ILLUSTRATION = dict(
+    risk_free_rate=0.045,
+    mortgage_rate=0.055,
+    property_tax_rate=0.015,
+    income_tax_rate=0.25,
+    depreciation_rate=0.025,
+    expected_appreciation=0.038,
+    risk_premium=0.02,
+)
+
+
+def test_housing_user_cost_hms_illustration():
+    u = anchors.housing_user_cost(**HMS_ILLUSTRATION)
+    # 0.045 + 0.015 - 0.25 * (0.055 + 0.015) + 0.025 - 0.038 + 0.02 = 0.0495
+    assert u == pytest.approx(0.0495, abs=1e-12)
+    assert round(u * 100, 1) == 5.0  # the paper's "5.0 percent"
+    ratio = anchors.equilibrium_price_to_rent(**HMS_ILLUSTRATION)
+    assert ratio == pytest.approx(1 / 0.0495)
+    assert round(ratio) == 20  # the paper's 20 (1/0.05)
+
+
+def test_housing_user_cost_rate_cut_lowers_cost_by_one_minus_tau():
+    # Paper, printed p. 8 (PDF p. 10): a 1 point fall in the real interest rate
+    # lowers the user cost by 1 - tau. Its example drops r_rf and r_m from 4.5
+    # and 5.5 % to 4 and 5 %.
+    base = anchors.housing_user_cost(**HMS_ILLUSTRATION)
+    cut = dict(HMS_ILLUSTRATION, risk_free_rate=0.04, mortgage_rate=0.05)
+    u_cut = anchors.housing_user_cost(**cut)
+    assert base - u_cut == pytest.approx(0.005 * (1 - 0.25))
+    # 0.0495 - 0.00375 = 0.04575 and 1 / 0.04575 = 21.858: the paper's
+    # "4.6 percent" and 21.9.
+    assert u_cut == pytest.approx(0.04575, abs=1e-12)
+    assert round(u_cut * 100, 1) == 4.6
+    ratio = anchors.equilibrium_price_to_rent(**cut)
+    assert ratio == pytest.approx(1 / 0.04575)
+    assert round(ratio, 1) == 21.9
+
+
+def test_housing_user_cost_refuses_non_positive_cost():
+    with pytest.raises(ValueError, match="user cost"):
+        anchors.equilibrium_price_to_rent(**dict(HMS_ILLUSTRATION, expected_appreciation=0.09))
+    with pytest.raises(ValueError, match="income_tax_rate"):
+        anchors.housing_user_cost(**dict(HMS_ILLUSTRATION, income_tax_rate=1.2))
