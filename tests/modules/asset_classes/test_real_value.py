@@ -422,3 +422,66 @@ def test_committed_spec_lists_h15_three_month_bill():
     assert cash["price"]["series_id"] == "RIFLGFCM03_N.B"
     assert cash["price"]["kind"] == "yield"
     assert cash["price"]["url"].startswith("https://www.federalreserve.gov/datadownload/")
+
+
+def test_build_asset_class_monthly_bill_with_first_of_month_cpi():
+    # A monthly CPI dated on the 1st (as BlsSeriesProvider dates it) against a
+    # bill index dated at month end: each month pairs with that month's CPI.
+    provider = _FixtureProvider(
+        {
+            "BILL": _daily("1999-12-01", "2000-04-28", 12.0),
+            "CPI": pd.Series(
+                [100.0, 100.0, 101.0, 102.0],
+                index=pd.date_range("1999-12-01", periods=4, freq="MS"),
+            ),
+        }
+    )
+    table, sidecar = rv.build_asset_class(
+        _bill_spec(), provider, retrieval_date="2026-12-26", annual=False
+    )
+    assert [d.date().isoformat() for d in table.index] == [
+        "1999-12-31", "2000-01-31", "2000-02-29", "2000-03-31",
+    ]
+    nominal = [100.0 * 1.01**k for k in range(4)]
+    assert table["nominal_index"].tolist() == pytest.approx(nominal)
+    assert table["real_index"].tolist() == pytest.approx(
+        [n * 100.0 / c for n, c in zip(nominal, [100.0, 100.0, 101.0, 102.0])]
+    )
+    assert sidecar["frequency"] == "monthly"
+    rv.validate_sidecar(sidecar)
+
+
+def test_build_asset_class_monthly_stops_at_last_cpi_month():
+    # CPI is published after the month; the table ends at the last month that
+    # has both a bill level and a CPI value.
+    provider = _FixtureProvider(
+        {
+            "BILL": _daily("1999-12-01", "2000-04-28", 12.0),
+            "CPI": pd.Series(
+                [100.0, 100.0, 101.0],
+                index=pd.date_range("1999-12-01", periods=3, freq="MS"),
+            ),
+        }
+    )
+    table, _ = rv.build_asset_class(
+        _bill_spec(), provider, retrieval_date="2026-12-26", annual=False
+    )
+    assert table.index[-1] == pd.Timestamp("2000-02-29")
+
+
+def test_build_asset_class_monthly_refuses_two_cpi_values_in_a_month():
+    provider = _FixtureProvider(
+        {
+            "BILL": _daily("1999-12-01", "2000-03-31", 12.0),
+            "CPI": pd.Series(
+                [100.0, 100.0, 100.5, 101.0],
+                index=pd.to_datetime(
+                    ["1999-12-01", "2000-01-01", "2000-01-15", "2000-02-01"]
+                ),
+            ),
+        }
+    )
+    with pytest.raises(ValueError, match="one value per month"):
+        rv.build_asset_class(
+            _bill_spec(), provider, retrieval_date="2026-12-26", annual=False
+        )

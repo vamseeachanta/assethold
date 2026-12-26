@@ -325,6 +325,27 @@ def _entry(
     }
 
 
+def _on_dates_of(s: pd.Series, dates: pd.DatetimeIndex, name: str) -> pd.Series:
+    """Re-date a monthly series onto ``dates`` by calendar month.
+
+    A provider may date a monthly value on the 1st (CPI) while a derived
+    index is dated at month end; both stand for the same month. Each month
+    must hold one value at most: two values in a month are an error, not a
+    choice. Months of ``dates`` without a value are left out.
+    """
+    s = _check_series(s, name).dropna()
+    months = s.index.to_period("M")
+    if months.has_duplicates:
+        raise ValueError(
+            f"{name} must have one value per month in a monthly build; "
+            f"{months[months.duplicated()][0]} has more"
+        )
+    by_month = pd.Series(s.to_numpy(), index=months)
+    target = dates.to_period("M")
+    keep = target.isin(by_month.index)
+    return pd.Series(by_month.reindex(target[keep]).to_numpy(), index=dates[keep])
+
+
 def build_asset_class(
     spec: Mapping[str, Any],
     provider: SeriesSource,
@@ -370,6 +391,14 @@ def build_asset_class(
         price = price[price.index <= last]
         cpi = cpi[cpi.index <= last]
         income = None if income is None else income[income.index <= last]
+    else:
+        price = _check_series(price, "price").dropna()
+        cpi = _on_dates_of(cpi, price.index, "cpi")
+        income = None if income is None else _on_dates_of(income, price.index, "income")
+        last = min(s.index[-1] for s in (price, cpi, income) if s is not None and len(s))
+        price = price[price.index <= last]
+        cpi = cpi[cpi.index <= last]
+        income = None if income is None else income[income.index <= last]
     nominal = chain_total_return_index(price, income=income)
     real = deflate(nominal, cpi, base_date=str(nominal.index[0].date()))
     table = pd.DataFrame({"nominal_index": nominal, "real_index": real})
@@ -397,7 +426,8 @@ def build_asset_class(
                 " complete calendar years only, ending at the last year every"
                 " input completes"
                 if annual
-                else ""
+                else "; monthly: CPI and income taken in the calendar month of each"
+                " price date, ending at the last month every input has"
             )
         ),
         "income_included": bool(income_spec) or kind == "yield",
