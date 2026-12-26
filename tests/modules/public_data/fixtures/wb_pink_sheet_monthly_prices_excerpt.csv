@@ -1,0 +1,12 @@
+World Bank Commodity Price Data (The Pink Sheet),,,
+"monthly prices in nominal US dollars, 1960 to present",,,
+(monthly series are available only in nominal US dollars),,,
+"Updated on December 02, 2026",,,
+,"Crude oil, Brent","Crude oil, WTI",Gold
+,($/bbl),($/bbl),($/troy oz)
+1960M01,1.6,…,35
+1960M02,1.6,…,35
+1960M03,1.6,…,35
+2026M09,116.8,96.9,4319
+2026M10,125,97.7,4105
+2026M11,95.3,86.9,3821

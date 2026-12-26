@@ -19,10 +19,14 @@ Implementations:
 * :class:`FhfaHpiSeriesProvider` reads the FHFA quarterly all-transactions
   house price index file for the US and census divisions, the original
   publisher.
+* :class:`WorldBankPinkSheetSeriesProvider` reads monthly commodity prices
+  (gold, crude oil and others) from the World Bank Pink Sheet workbook, the
+  original publisher.
 * :class:`FixtureSeriesProvider` and :class:`FixturePriceProvider` serve
   in-memory data for tests and offline runs.
 
-Network access goes through an injected ``fetch_text(url) -> str`` callable, so
+Network access goes through an injected ``fetch_text(url) -> str`` callable
+(``fetch_bytes(url) -> bytes`` for the Pink Sheet workbook), so
 tests run on fixtures and CI makes no network call. The terms of use, rate
 limits and history length of each source are recorded in
 ``docs/data_sources.md``.
@@ -36,6 +40,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import math
 import re
 import urllib.request
 from typing import Callable, Mapping, Optional, Protocol, runtime_checkable
@@ -71,6 +76,19 @@ FHFA_HPI_AT_US_CENSUS_URL = (
     "https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_us_and_census.csv"
 )
 
+# World Bank Commodity Price Data (the Pink Sheet), monthly prices in nominal
+# US dollars. The link "Monthly prices" on
+# https://www.worldbank.org/en/research/commodity-markets pointed here on 26 Dec
+# 2026 (file "Updated on December 02, 2026"). The document id changes with each
+# release; an older id still serves the January 2025 file, so pass the current
+# link as ``url`` rather than trusting this default to be the latest.
+PINK_SHEET_MONTHLY_URL = (
+    "https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026"
+    "/related/CMO-Historical-Data-Monthly.xlsx"
+)
+PINK_SHEET_PRICES_SHEET = "Monthly Prices"
+PINK_SHEET_MISSING = "\u2026"  # the workbook writes "…" for a month without a price
+
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
 
 _SERIES_ID_RE = re.compile(r"^[A-Za-z0-9_.]+$")
@@ -78,6 +96,9 @@ _SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.^-]+$")
 _BLS_SERIES_RE = re.compile(r"^[A-Z0-9]+$")
 _FHFA_PLACE_RE = re.compile(r"^[A-Z_]+$")
 _DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]$")
+_PINK_SERIES_RE = re.compile(r"^[A-Za-z0-9 ,.()&/'*-]+$")
+_PINK_PERIOD_RE = re.compile(r"^(\d{4})M(0[1-9]|1[0-2])$")
+_PINK_UNIT_RE = re.compile(r"^\((.+)\)$")
 _TTL_SERIES = 24 * 3600  # economic series update daily at most
 
 
@@ -106,6 +127,16 @@ def urllib_fetch_text(url: str, timeout: float = 30.0) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https URLs
         return resp.read().decode("utf-8")
+
+
+FetchBytes = Callable[[str], bytes]
+
+
+def urllib_fetch_bytes(url: str, timeout: float = 60.0) -> bytes:
+    """Default binary fetcher: plain HTTPS GET, no credentials, no cookies."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https URL checked by caller
+        return resp.read()
 
 
 @runtime_checkable
@@ -251,6 +282,105 @@ def parse_fhfa_hpi_csv(text: str, place: str) -> pd.Series:
         name=place,
     )
     return s.sort_index()
+
+
+def parse_pink_sheet_monthly_xlsx(content: bytes, series_id: str) -> pd.Series:
+    """Parse the ``Monthly Prices`` sheet of the Pink Sheet workbook.
+
+    Layout (December 2026 release): title rows, an ``Updated on <date>`` row,
+    a header row of series names, a row of units in brackets such as
+    ``($/troy oz)``, then one row per month labelled ``YYYYMmm`` in column A.
+    The column whose stripped header equals *series_id* is returned, dated at
+    the first of each month. ``…`` and empty cells become NaN; any other text
+    is refused, so a changed layout cannot pass as data. The unit and the
+    release date go into ``Series.attrs`` (``unit``, ``updated``).
+    """
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001 - report as a parse failure
+        raise ValueError(f"Pink Sheet reply is not an xlsx workbook: {exc}") from exc
+    try:
+        if PINK_SHEET_PRICES_SHEET not in wb.sheetnames:
+            raise ValueError(
+                f"Pink Sheet workbook has no {PINK_SHEET_PRICES_SHEET!r} sheet: {wb.sheetnames}"
+            )
+        rows = [list(r) for r in wb[PINK_SHEET_PRICES_SHEET].iter_rows(values_only=True)]
+    finally:
+        wb.close()
+
+    def is_period(v: object) -> bool:
+        return isinstance(v, str) and bool(_PINK_PERIOD_RE.match(v.strip()))
+
+    first = next((i for i, r in enumerate(rows) if r and is_period(r[0])), None)
+    if first is None or first < 2:
+        raise ValueError("Pink Sheet sheet has no header, unit and YYYYMmm period rows")
+    header, units = rows[first - 2], rows[first - 1]
+    filled = [str(u).strip() for u in units[1:] if u is not None and str(u).strip()]
+    if not filled or not all(_PINK_UNIT_RE.match(u) for u in filled):
+        raise ValueError("Pink Sheet row above the first period is not a unit row like '($/bbl)'")
+    names = [str(h).strip() if h is not None else "" for h in header]
+    cols = [j for j, h in enumerate(names) if h == series_id]
+    if len(cols) != 1:
+        known = ", ".join(h for h in names if h)
+        raise ValueError(f"Pink Sheet has {len(cols)} columns named {series_id!r}; columns: {known}")
+    col = cols[0]
+    unit_cell = units[col] if col < len(units) else None
+    m = _PINK_UNIT_RE.match(str(unit_cell).strip()) if unit_cell is not None else None
+    if m is None:
+        raise ValueError(f"Pink Sheet unit cell for {series_id!r} is {unit_cell!r}, not '(unit)'")
+    updated = None
+    for r in rows[: first - 2]:
+        cell = r[0] if r else None
+        if isinstance(cell, str) and cell.strip().startswith("Updated on "):
+            updated = dt.datetime.strptime(cell.strip()[len("Updated on ") :], "%B %d, %Y").date()
+
+    dates, values = [], []
+    for r in rows[first:]:
+        label = r[0] if r else None
+        if label is None and all(c is None for c in r):
+            continue
+        if not is_period(label):
+            raise ValueError(f"Pink Sheet row label {label!r} is not a YYYYMmm period")
+        y, mo = _PINK_PERIOD_RE.match(label.strip()).groups()
+        v = r[col] if col < len(r) else None
+        if v is None or (isinstance(v, str) and v.strip() in ("", PINK_SHEET_MISSING)):
+            num = math.nan
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            num = float(v)
+        else:
+            raise ValueError(f"Pink Sheet {series_id!r} at {label}: value {v!r} is not a number")
+        dates.append(pd.Timestamp(year=int(y), month=int(mo), day=1))
+        values.append(num)
+    s = pd.Series(values, index=pd.DatetimeIndex(dates, name="date"), name=series_id, dtype=float)
+    s = s.sort_index()
+    s.attrs = {"unit": m.group(1), "updated": updated.isoformat() if updated else None}
+    return s
+
+
+class WorldBankPinkSheetSeriesProvider:
+    """Monthly commodity prices, nominal US dollars, from the World Bank Pink
+    Sheet; ``series_id`` is a column header of the ``Monthly Prices`` sheet,
+    for example ``Gold`` ($/troy oz) or ``Crude oil, Brent`` ($/bbl). One call
+    fetches the whole workbook (about 0.6 MB)."""
+
+    def __init__(self, fetch_bytes: FetchBytes = urllib_fetch_bytes, url: str = PINK_SHEET_MONTHLY_URL):
+        if not url.startswith("https://"):
+            raise ValueError(f"Pink Sheet url must be https: {url!r}")
+        self._fetch = fetch_bytes
+        self._url = url
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if not _PINK_SERIES_RE.match(series_id):
+            raise ValueError(f"invalid Pink Sheet series name: {series_id!r}")
+        s = parse_pink_sheet_monthly_xlsx(self._fetch(self._url), series_id)
+        attrs = dict(s.attrs)
+        out = _slice_series(s, start, end)
+        out.attrs = attrs
+        return out
 
 
 class BlsSeriesProvider:

@@ -9,7 +9,7 @@ assethold reads market and economic data only from free public sources that need
 
 ## Status of this survey
 
-FRED was read on 25 Dec 2026: its terms pages, the four series pages and the four CSV downloads. The other hosts are still unchecked. The Federal Reserve Board's H.15 release page, its Data Download Program and its website disclaimer were read on 26 Dec 2026. Stooq, BLS, the Treasury yield-curve page and Robert Shiller's page gave no usable answer to the build network on 25 Dec 2026; fiscaldata.treasury.gov and fhfa.gov answered but were not read. A cell marked "not established" still has to be read from the source.
+FRED was read on 25 Dec 2026: its terms pages, the four series pages and the four CSV downloads. The other hosts are still unchecked. The Federal Reserve Board's H.15 release page, its Data Download Program and its website disclaimer were read on 26 Dec 2026. Stooq, BLS, the Treasury yield-curve page and Robert Shiller's page gave no usable answer to the build network on 25 Dec 2026; fiscaldata.treasury.gov and fhfa.gov answered but were not read. The World Bank Commodity Markets page, its Data Catalog licence page and the Pink Sheet monthly workbook were read on 26 Dec 2026. A cell marked "not established" still has to be read from the source.
 
 ## Chosen source per data kind
 
@@ -22,7 +22,7 @@ FRED was read on 25 Dec 2026: its terms pages, the four series pages and the fou
 | CPI (original publisher) | BLS, CPI-U US city average, all items, not seasonally adjusted, `CUUR0000SA0` (1982-84 = 100) | `BlsSeriesProvider` | `POST https://api.bls.gov/publicAPI/v1/timeseries/data/`, no key, 10 years per request | US Government work, 17 U.S.C. 105; BLS terms page not read (403) | daily request threshold, number not read; reached on 26 Dec 2026 | monthly from Jan 1975 read (1975 to 1984, 120 rows); later years not fetched |
 | House price indexes | FRED (publisher FHFA, all-transactions index `USSTHPI`, 1980 Q1 = 100) | `FredSeriesProvider` | as above | as above | as above | quarterly, 1975 Q1 to 2026 Q3, 207 rows |
 | House price indexes (original publisher) | FHFA quarterly all-transactions index, US and census divisions (place `USA`, 1980 Q1 = 100) | `FhfaHpiSeriesProvider` | `https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_us_and_census.csv` | US Government work, 17 U.S.C. 105; no FHFA terms page found | none published | quarterly, 1975 Q1 to 2026 Q3, 207 rows; equal to FRED `USSTHPI` on all 207 (26 Dec 2026) |
-| Gold and commodities | not chosen | none | none | none | none | none |
+| Gold and commodities | World Bank Commodity Price Data (the Pink Sheet), `Monthly Prices` sheet, nominal US dollars (for example `Gold`, $/troy oz; `Crude oil, Brent`, $/bbl) | `WorldBankPinkSheetSeriesProvider` | `https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/related/CMO-Historical-Data-Monthly.xlsx` (December 2026 release; the id changes each release) | World Bank: CC BY 4.0; series built on third-party quotes not established; see below | none published | monthly, 1960M01 to 2026M11, 803 rows; gold has no missing month |
 
 Table 1: Chosen sources. The row counts include blank cells.
 
@@ -58,9 +58,21 @@ Sources: 17 U.S.C. 105 (`https://www.law.cornell.edu/uscode/text/17/105`), the F
 - **BLS API.** Version 1 needs no key. A request for 20 years got 10, with the message "Year range has been reduced to the system-allowed limit of 10 years", so `BlsSeriesProvider` asks for 10-year windows. A later request on the same day was refused: "the daily threshold for total number of requests ... has been reached". The build network may share that threshold with other clients. `M13` (annual average) items are dropped; the annual table takes the mean of the 12 months.
 - **FHFA file.** No header row; columns place, year, quarter, index. The provider dates each quarter at its first day, as FRED does.
 
+### World Bank Pink Sheet (read 26 Dec 2026)
+
+Sources: the World Bank Commodity Markets page `https://www.worldbank.org/en/research/commodity-markets` (links "Monthly prices", "Data Access and Licensing"), the Data Catalog licence page `https://datacatalog.worldbank.org/public-licenses` and the `Description` sheet of the workbook itself.
+
+- **Redistribution.** The Commodity Markets page links its data to the Data Catalog licence page at the `#cc-by` anchor. That page says the World Bank Group licenses datasets under Creative Commons Attribution 4.0 International (CC BY 4.0), and that datasets under other licences are labelled as such. No other licence label was found on the Commodity Markets page.
+- **Third-party quotes.** The `Description` sheet names the sources of each series. For gold they are Bloomberg Finance L.P., Kitco.com, the IMF International Financial Statistics, the London Bullion Market and others, ending with the World Bank. Whether any of those sources limits reuse of the monthly averages is not established; the pages read say nothing on it. Until that is read, assethold commits no Pink Sheet table, as for FRED.
+- **Attribution.** CC BY 4.0 asks for credit to the World Bank and a link to the licence.
+- **Layout.** The `Monthly Prices` sheet opens with four title rows (the fourth reads `Updated on December 02, 2026`), then a row of series names, a row of units in brackets, and one row per month labelled `YYYYMmm`. `…` marks a month without a price. The provider refuses any other text in a value cell, a missing unit row, and a series name that is absent or repeated.
+- **Release link.** The document id in the URL changes with each release. The January 2025 id still served its own file on 26 Dec 2026, so an old link returns old data without an error. Pass the current "Monthly prices" link as `url`; the parsed series carries the release date in `attrs["updated"]`.
+- **Gold definition.** Spot average of daily rates from June 2025; before that, UK 99.5 % fine, London afternoon fixing, average of daily rates (`Description` sheet).
+- **Check.** The test fixture `tests/modules/public_data/fixtures/wb_pink_sheet_monthly_prices_excerpt.csv` holds unedited cells of the December 2026 workbook (four columns, six data rows). The repository's leak scan refuses office documents, so the tests rebuild a small workbook from it. Gold for 2026M11 is 3821 $/troy oz.
+
 Notes:
 
-- Gold and commodities have no provider yet. Candidates are the World Bank commodity price data and Robert Shiller's long-run market data (`http://www.econ.yale.edu/~shiller/data.htm`). Neither has been checked.
+- Gold and commodities come from the World Bank Pink Sheet (Table 1, section above). The `Monthly Indices` sheet (commodity price indexes, 2010 = 100) has a three-row grouped header and no parser yet. Robert Shiller's long-run market data (`http://www.econ.yale.edu/~shiller/data.htm`) has not been checked.
 
 ## Candidates still to compare
 
@@ -70,7 +82,7 @@ Notes:
 | US Treasury Fiscal Data and daily yield curve | rates | not established | not compared |
 | FHFA house price index downloads | house prices, the original publisher | none | wired on 26 Dec 2026 (Table 1); equal to FRED `USSTHPI` |
 | Federal Reserve Board H.15 data download | rates, the original publisher | none | chosen for interest rates on 26 Dec 2026 (Table 1); only the Treasury constant maturities package is wired |
-| World Bank commodity prices | commodities, gold | not established | not compared |
+| World Bank commodity prices (Pink Sheet) | commodities, gold | none | wired on 26 Dec 2026 (Table 1), `Monthly Prices` sheet only |
 | SEC EDGAR (`https://www.sec.gov/`) | filings, not prices | none for public pages; the SEC asks automated clients to declare a User-Agent | not compared |
 | Robert Shiller long-run data | US equities, CPI and long rate | none | not compared |
 
