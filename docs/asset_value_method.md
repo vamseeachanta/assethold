@@ -20,7 +20,7 @@ Rates are decimal fractions per year in code and percent per year in the output 
 | Gold, commodities | `real_price_reversion` | price deflated by CPI against its long-run mean real price | real price / mean − 1 | carry yield; real drift of the anchor |
 | Cash | `cash_tbill` | T-bill yield against inflation (exact Fisher relation) | none | the real T-bill yield; no reversion |
 
-Method sources. Three papers were read on 26 Dec 2026 from free copies and carry locators. The other papers gave no usable answer to the build network (HTTP 403 or 404 from aeaweb.org, nber.org, imf.org and people.duke.edu), so their equation and page locators are not established:
+Method sources. Four papers were read on 26 Dec 2026 from free copies and carry locators. The other papers gave no usable answer to the build network (HTTP 403 or 404 from aeaweb.org, nber.org and people.duke.edu), so their equation and page locators are not established:
 
 - CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2), Winter 1998, pp. 11-26 (copy read: `http://www.econ.yale.edu/~shiller/online/jpmalt.pdf`, a scan of the journal pages). The paper has no numbered equations. Locators:
   - definition of the price-smoothed earnings ratio, the January real stock price over the average of real earnings for the past ten years: p. 16;
@@ -34,7 +34,15 @@ Method sources. Three papers were read on 26 Dec 2026 from free copies and carry
   The paper estimates r* with a Kalman filter; it gives no single long-run value, so the `neutral_real_rate` input still needs a cited estimate.
 - Housing: Himmelberg, C., Mayer, C. and Sinai, T. (2005), "Assessing High House Prices: Bubbles, Fundamentals and Misperceptions", *Journal of Economic Perspectives* 19(4). Read as Federal Reserve Bank of New York Staff Report no. 218 (September 2005): the user cost u = r_rf + ω − τ(r_m + ω) + δ − g + γ and the no-arbitrage price-to-rent multiple P/R = 1/u, printed page 7 (PDF page 9), unnumbered; the worked illustration (user cost 5.0 %, multiple 20) on printed pages 7 to 8 and the rate-cut case (4.6 %, 21.9) on printed page 8 (PDF page 10). The paper argues that price-to-rent compared with its own long-run mean can mislead when user costs change (printed page 7). The `housing_rent` anchor still uses the long-run mean; `housing_user_cost` and `equilibrium_price_to_rent` give the paper's 1/u multiple as a separate check and reproduce both printed cases.
 - Gold against CPI: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", *Financial Analysts Journal* 69(4).
-- Real commodity price reversion: Cashin, P., McDermott, C. J. and Scott, A. (2002), "Booms and slumps in world commodity prices", *Journal of Development Economics* 69(1).
+- Real commodity price cycles: Cashin, P., McDermott, C. J. and Scott, A. (2002), "Booms and slumps in world commodity prices", *Journal of Development Economics* 69(1). Locators are from the working-paper version that was read, IMF Working Paper WP/99/155, November 1999 (`https://www.imf.org/external/pubs/ft/wp/1999/wp99155.pdf`, a 25-page scan without a text layer, SHA-256 `9ffd77b3fefa12c567623df97a0bdb5f71d422e9c169b7548ac27467284fbe1d`); the page numbers of the journal version are not established. The paper has no numbered equations. Locators:
+  - data: 36 monthly real commodity price series from IMF *International Financial Statistics*, 1957:1 to 1999:8: p. 6;
+  - deflator: each nominal series divided by the unit value index (US dollars) of manufactures exported by 20 developed countries, base 1990 = 100: Appendix II, p. 21. This is not the CPI deflator of `real_price`, so a `real_price_reversion` input built on CPI is not the paper's series;
+  - definition of a boom and a slump (trough to peak and peak to trough in the price level, no detrending): pp. 4 and 6; the Bry-Boschan turning-point rules with a minimum phase of 12 months and a minimum cycle of 24 months: pp. 5 and 20 (Appendix I);
+  - per-commodity cycle counts, time in slump and largest falls and rises (gold: 5 cycles, 66.0 % of the time in slump, largest fall -52.6 % from 1980:01 to 1986:06): Table 1, p. 7;
+  - average phase duration and amplitude per commodity (gold: slumps 48.6 months and -35.0 %, booms 29.0 months and +32.9 %): Table 2, p. 10;
+  - averages across the 36 series: slumps 39 months, more than 10 months longer than booms, and a cycle of about 68 months: p. 11; average fall 46 % in slumps and rise 42 % in booms, 1.5 % and 1.7 % a month: p. 12;
+  - no duration dependence: the chance that a slump ends does not depend on its age for every commodity, and for booms in all but copper, cotton, hides and fishmeal (Brain-Shapiro test): Table 2, p. 10, and p. 12.
+  The paper dates cycles and measures their length and size; it gives no reversion speed toward a long-run mean real price. It cites Cashin, Liang and McDermott (1999) for shocks that persist for several years (p. 3) and for oil shocks found to be permanent (p. 11), which bears on the full-reversion assumption below.
 - Building-block return decomposition: Grinold, R. and Kroner, K. (2002), "The Equity Risk Premium", *Investment Insights* 5(3), Barclays Global Investors.
 - Fisher relation: Fisher, I. (1930), *The Theory of Interest*.
 
@@ -108,7 +116,8 @@ The chart has two panels, each with a single axis. The top panel shows the base 
 ## Continual improvement
 
 - [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
-- [ ] Equation and page locators for Erb and Harvey (2013), Cashin, McDermott and Scott (2002) and Grinold and Kroner (2002); Campbell and Shiller (1998), Holston, Laubach and Williams and Himmelberg, Mayer and Sinai (working-paper versions) are done.
+- [ ] Equation and page locators for Erb and Harvey (2013) and Grinold and Kroner (2002); Campbell and Shiller (1998), Holston, Laubach and Williams, Himmelberg, Mayer and Sinai and Cashin, McDermott and Scott (working-paper versions) are done.
+- [ ] Decide whether `real_price_reversion` deflates commodities by CPI or by a manufactures unit value index, as Cashin, McDermott and Scott (1999, Appendix II) do; the anchor and its long-run mean need the same deflator.
 - [ ] A cited source for the earnings yield against the real bond yield.
 - [ ] Decide whether the housing anchor moves from the long-run mean of rent-to-price to the user-cost multiple 1/u (Himmelberg, Mayer and Sinai 2005); the user-cost inputs then need cited sources.
 - [ ] Partial reversion (a fraction of the gap closed by year H) as a scenario input, once a published reversion speed is cited.
