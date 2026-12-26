@@ -46,17 +46,29 @@ FED_DDP_CSV_URL = (
 
 # Data Download Program package ids, read from the H.15 "Choose" page
 # (https://www.federalreserve.gov/datadownload/Choose.aspx?rel=H15) on 26 Dec
-# 2026. The Treasury constant maturities package holds the daily nominal
-# yields RIFLGFCM01_N.B (1-month) to RIFLGFCY30_N.B (30-year), percent per year.
+# 2026. Series ids end in a frequency code: .B business day, .WW week ending
+# Wednesday, .WF week ending Friday, .M month (read from the package replies).
+# * treasury_constant_maturities: daily nominal yields RIFLGFCM01_N.B
+#   (1-month) to RIFLGFCY30_N.B (30-year), percent per year.
+# * weekly_fed_funds_prime_discount: federal funds effective RIFSPFF_N.WW,
+#   bank prime loan RIFSPBLP_N.WW, primary credit RIFSRP_F02_N.WW.
+# * weekly_averages: commercial paper, Treasury bills (secondary market,
+#   discount basis, e.g. RIFSGFSM03_N.WF), nominal and inflation-indexed
+#   constant maturities (e.g. RIFLGFCY10_XII_N.WF), weeks ending Friday.
+# * monthly_averages: all of the above as monthly averages, e.g. RIFSPFF_N.M,
+#   RIFSGFSM03_N.M, RIFLGFCY10_XII_N.M.
 H15_PACKAGES = {
     "treasury_constant_maturities": "bf17364827e38702b42a58cf8eaa3f78",
+    "weekly_fed_funds_prime_discount": "8e83f7f17c5cea4d190d85ae6737639f",
+    "weekly_averages": "c3ec77dedd37c9aa112f71c9eba34b50",
+    "monthly_averages": "d7e27b7b09a3a7feae95b9c61781fcd8",
 }
 
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
 
 _SERIES_ID_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.^-]+$")
-_DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]$")
+_DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]{1,2}$")
 _TTL_SERIES = 24 * 3600  # economic series update daily at most
 
 
