@@ -166,7 +166,11 @@ def build_macd_chart(df: pd.DataFrame, ticker: str) -> Any:
 
     if "macd_histogram" in df.columns:
         histogram = df["macd_histogram"]
-        colors = ["green" if v >= 0 else "red" for v in histogram.fillna(0)]
+        # A missing value is grey: it is neither a positive nor a negative bar.
+        colors = [
+            "gray" if pd.isna(v) else ("green" if v >= 0 else "red")
+            for v in histogram
+        ]
         fig.add_trace(
             go.Bar(
                 x=df["date"],
@@ -259,7 +263,13 @@ def save_chart(fig: Any, output_path: Path, fmt: str = "html") -> None:
         fig: Plotly Figure object
         output_path: Destination path (extension determines format if not set)
         fmt: Output format — 'html' (interactive) or 'png' (static)
+
+    Raises:
+        ValueError: for any other format, before any folder is created.
     """
+    if fmt not in ("html", "png"):
+        raise ValueError(f"Unsupported format: {fmt!r}. Use 'html' or 'png'.")
+
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -267,5 +277,3 @@ def save_chart(fig: Any, output_path: Path, fmt: str = "html") -> None:
         fig.write_html(str(output_path))
     elif fmt == "png":
         fig.write_image(str(output_path))
-    else:
-        raise ValueError(f"Unsupported format: {fmt!r}. Use 'html' or 'png'.")
