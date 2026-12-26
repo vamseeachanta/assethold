@@ -21,8 +21,10 @@ from assethold.workflow_api import runner as runner_mod
 # Pinned golden result_hash for the committed portfolio example (upstream#3287).
 # Re-captured 2026-12-25 via a verify_reproducible double-run, after the
 # example switched its second holding to a ticker outside any real targets.
+# Re-captured 2026-12-26 when the portfolio router gained summary.json (the
+# screening_status verdict, issue #29); Linux and macOS CI give the same value.
 GOLDEN_PORTFOLIO_RESULT_HASH = (
-    "08a16544515144c8648b9a1566ac250fe6e3088ca35d6efc58e72f6b2afd840c"
+    "91a63bf6fd6c3680aaa5aaf9e94f7e31e1ddcc49370c5db002e573a1cf463e69"
 )
 
 PORTFOLIO_OUTPUTS_DIR = Path("examples/workflows/portfolio/outputs")
@@ -52,7 +54,7 @@ def test_returns_shared_result_envelope(portfolio_env):
     assert portfolio_env.status == "ok"
     assert portfolio_env.result["kind"] == "files"
     names = {o["basename"] for o in portfolio_env.result["outputs"]}
-    assert names == {"positions.csv", "allocation.csv"}
+    assert names == {"positions.csv", "allocation.csv", "summary.json"}
     for o in portfolio_env.result["outputs"]:
         assert len(o["sha256"]) == 64
 

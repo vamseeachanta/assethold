@@ -17,3 +17,4 @@ portfolio:
   outputs:
     positions_csv: examples/workflows/portfolio/outputs/positions.csv
     allocation_csv: examples/workflows/portfolio/outputs/allocation.csv
+    summary_json: examples/workflows/portfolio/outputs/summary.json
