@@ -47,6 +47,8 @@ simulate_paths          -- Core Monte Carlo path simulator (N x steps)
 project_value           -- High-level projection -> ProjectionResult
 project_horizons        -- Multi-horizon outlook table
 fan_chart_spec          -- Structured spec the plotting layer consumes
+fan_chart_figure        -- Plotly figure of a fan-chart spec
+write_fan_chart         -- Write the fan chart as HTML or PNG
 format_outlook_table    -- Terminal outlook table with the caveats
 return_covariance       -- Sample covariance matrix of the per-symbol returns
 variance_drivers        -- Per-symbol contribution to the portfolio variance
@@ -91,6 +93,9 @@ OUTLOOK_CAVEATS: tuple[str, ...] = (
     "10-year projections have wide uncertainty; use for directional guidance, not precise planning",
     "Tail risk (above P90 or below P10) is possible but not shown",
 )
+
+# The caveat that :func:`format_outlook_table` qualifies when cash flows are modelled.
+_HELD_UNCHANGED = OUTLOOK_CAVEATS[1]
 
 # Column labels for the default percentiles.
 _PERCENTILE_NAMES: dict[float, str] = {10.0: "bear", 50.0: "median", 90.0: "bull"}
@@ -563,6 +568,71 @@ def fan_chart_spec(
     return spec
 
 
+def fan_chart_figure(spec: Mapping[str, Any]) -> Any:
+    """Plotly figure of a :func:`fan_chart_spec` spec.
+
+    Traces in order: each shaded band as a lower and an upper line (the upper
+    filled down to the lower, ``tonexty``), translucent sample paths, the
+    median line, the trailing history when the spec has one, and the
+    current-value marker. Milestones are dashed horizontal lines. The x axis
+    is trading days from the projection origin.
+    """
+    import plotly.graph_objects as go
+
+    x = spec["x"]["steps"]
+    fig = go.Figure()
+    for band in spec["bands"]:
+        fig.add_trace(go.Scatter(x=x, y=band["lower"], name=band["label"], mode="lines",
+                                 line={"width": 0}, showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=band["upper"], name=band["label"], mode="lines",
+                                 line={"width": 0}, fill="tonexty",
+                                 fillcolor="rgba(31, 119, 180, 0.2)"))
+    for index, path in enumerate(spec["sample_paths"]):
+        fig.add_trace(go.Scatter(x=x, y=path, name="Sample paths", mode="lines",
+                                 line={"width": 1, "color": "rgba(100, 100, 100, 0.25)"},
+                                 legendgroup="samples", showlegend=index == 0,
+                                 hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=x, y=spec["median"]["values"], name=spec["median"]["label"],
+                             mode="lines", line={"width": 2, "color": "rgb(31, 119, 180)"}))
+    if "history" in spec:
+        history = spec["history"]
+        fig.add_trace(go.Scatter(x=history["steps"], y=history["values"], name="History",
+                                 mode="lines", line={"width": 2, "color": "rgb(60, 60, 60)"}))
+    marker = spec["current_value_marker"]
+    fig.add_trace(go.Scatter(x=[marker["step"]], y=[marker["value"]], name="Current value",
+                             mode="markers", marker={"size": 9, "color": "rgb(0, 0, 0)"}))
+    for level in spec.get("milestones", []):
+        fig.add_hline(y=level, line_dash="dash", line_width=1)
+    seed = "unseeded" if spec["seed"] is None else f"seed {spec['seed']}"
+    fig.update_layout(title=spec["title"], xaxis_title="Trading days from today",
+                      yaxis_title="Value",
+                      annotations=[{"text": f"Model: {spec['model']}, {seed}",
+                                    "xref": "paper", "yref": "paper", "x": 0, "y": -0.15,
+                                    "showarrow": False}])
+    return fig
+
+
+def write_fan_chart(spec: Mapping[str, Any], *paths: str | os.PathLike[str]) -> list[Any]:
+    """Write the :func:`fan_chart_figure` of ``spec`` to each path, ``.html`` or ``.png``.
+
+    HTML embeds plotly.js, so the file opens offline. PNG needs the optional
+    ``kaleido`` package. Returns the paths written, as :class:`pathlib.Path`.
+    """
+    from pathlib import Path
+
+    targets = [Path(p) for p in paths]
+    bad = [str(p) for p in targets if p.suffix.lower() not in (".html", ".png")]
+    if bad:
+        raise ValueError(f"fan chart paths must end in .html or .png, got {bad}")
+    fig = fan_chart_figure(spec)
+    for target in targets:
+        if target.suffix.lower() == ".html":
+            fig.write_html(str(target), include_plotlyjs=True, full_html=True)
+        else:
+            fig.write_image(str(target))
+    return targets
+
+
 # ---------------------------------------------------------------------------
 # Terminal outlook table
 # ---------------------------------------------------------------------------
@@ -595,6 +665,8 @@ def format_outlook_table(
     One row per horizon, in the order of ``results``, with the terminal
     value at each requested percentile rounded to whole currency units.
     The model and seed line and :data:`OUTLOOK_CAVEATS` follow the table.
+    When the result models cash flows (contributions or reinvested
+    dividends), the held-unchanged caveat names them as the exception.
 
     Raises ``ValueError`` when ``results`` is empty, when the horizons do
     not share one start value, or when a requested percentile is missing
@@ -631,7 +703,8 @@ def format_outlook_table(
     if flows:
         lines.append(flows)
     lines += ["", "Caveats:"]
-    lines += [f"- {c}" for c in OUTLOOK_CAVEATS]
+    lines += [f"- {_HELD_UNCHANGED} apart from the cash flows stated above"
+              if flows and c == _HELD_UNCHANGED else f"- {c}" for c in OUTLOOK_CAVEATS]
     return "\n".join(lines)
 
 
