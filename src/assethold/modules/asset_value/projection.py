@@ -9,6 +9,9 @@ Real annual return over the horizon H, in geometric form::
 The last factor closes the price gap to the anchor over H years. Classes whose
 anchor does not revert (bonds held to maturity, cash) omit it. Ranges, not
 point forecasts: the base scenario is the bar, the other scenarios the whiskers.
+
+Fees and tax (issue #45) are caller inputs in an optional ``costs`` block; see
+``net_real_return`` and docs/asset_value_method.md, section "Fees and tax".
 """
 
 from __future__ import annotations
@@ -41,6 +44,94 @@ def building_block_real_return(
     if gap <= -1.0:
         raise ValueError(f"valuation_gap must be > -1, got {gap!r}")
     return base * (1.0 + gap) ** (-1.0 / horizon) - 1.0
+
+
+COST_KEYS = ("fee_fraction_per_yr", "tax_rate_fraction")
+
+
+def net_real_return(
+    real_return: float,
+    *,
+    fee_fraction_per_yr: float = 0.0,
+    tax_rate_fraction: float = 0.0,
+    inflation_fraction_per_yr: float | None = None,
+) -> float:
+    """Annual real return after a fee on assets and a tax on the nominal return.
+
+    The fee is a fraction of assets taken once a year. The tax is a rate on the
+    whole nominal return after the fee, taken each year as if realised (deferral
+    is not modelled), with no relief on a nominal loss::
+
+        g     = (1 + r) (1 - fee)
+        N     = g (1 + inflation) - 1
+        N_tax = N (1 - tax) if N > 0 else N
+        r_net = (1 + N_tax) / (1 + inflation) - 1
+
+    ``inflation_fraction_per_yr`` is required when the tax rate is above zero.
+    """
+    r = _finite("real_return", real_return)
+    fee = _finite("fee_fraction_per_yr", fee_fraction_per_yr)
+    tax = _finite("tax_rate_fraction", tax_rate_fraction)
+    if not 0.0 <= fee < 1.0:
+        raise ValueError(f"fee_fraction_per_yr must be in [0, 1), got {fee!r}")
+    if not 0.0 <= tax <= 1.0:
+        raise ValueError(f"tax_rate_fraction must be in [0, 1], got {tax!r}")
+    if r <= -1.0:
+        raise ValueError(f"real_return must be > -1, got {r!r}")
+    if fee == 0.0 and tax == 0.0:
+        return r
+    g = (1.0 + r) * (1.0 - fee)
+    if tax == 0.0:
+        return g - 1.0
+    if inflation_fraction_per_yr is None:
+        raise ValueError("inflation_fraction_per_yr is required when tax_rate_fraction > 0: "
+                         "the tax falls on the nominal return")
+    infl = _finite("inflation_fraction_per_yr", inflation_fraction_per_yr)
+    if infl <= -1.0:
+        raise ValueError(f"inflation_fraction_per_yr must be > -1, got {infl!r}")
+    nominal = g * (1.0 + infl) - 1.0
+    if nominal > 0.0:
+        nominal *= 1.0 - tax
+    return (1.0 + nominal) / (1.0 + infl) - 1.0
+
+
+def _class_costs(costs: dict[str, Any], cname: str) -> dict[str, float]:
+    merged = {"fee_fraction_per_yr": 0.0, "tax_rate_fraction": 0.0}
+    merged.update(costs.get("default") or {})
+    merged.update((costs.get("classes") or {}).get(cname) or {})
+    return merged
+
+
+def check_costs(spec: dict[str, Any]) -> None:
+    """Validate the optional ``costs`` block (layout in docs/asset_value_method.md)."""
+    costs = spec.get("costs")
+    if costs is None:
+        return
+    if not isinstance(costs, dict):
+        raise ValueError("costs must be a mapping")
+    unknown_top = set(costs) - {"basis", "default", "classes", "inflation_fraction_per_yr"}
+    if unknown_top:
+        raise ValueError(f"costs: unknown key(s) {sorted(unknown_top)}")
+    for where, block in [("default", costs.get("default") or {})] + [
+            (f"class {c!r}", b or {}) for c, b in (costs.get("classes") or {}).items()]:
+        unknown = set(block) - set(COST_KEYS)
+        if unknown:
+            raise ValueError(f"costs, {where}: unknown key(s) {sorted(unknown)}; allowed {list(COST_KEYS)}")
+    for cname in costs.get("classes") or {}:
+        if cname not in spec["classes"]:
+            raise ValueError(f"costs: unknown class {cname!r}")
+    infl = costs.get("inflation_fraction_per_yr")
+    taxed = any(_class_costs(costs, c)["tax_rate_fraction"] for c in spec["classes"])
+    if taxed:
+        if not isinstance(infl, dict) or any(sc not in infl for sc in SCENARIOS):
+            raise ValueError("costs: a tax rate above zero needs inflation_fraction_per_yr for every "
+                             f"scenario {list(SCENARIOS)}")
+    for c in spec["classes"]:
+        for sc in SCENARIOS:
+            net_real_return(0.0, **_class_costs(costs, c),
+                            inflation_fraction_per_yr=(infl or {}).get(sc) if taxed else None)
+    if spec.get("synthetic") is not True and not str(costs.get("basis", "")).strip():
+        raise ValueError("costs: a 'basis' is required in an input file that is not synthetic (citation)")
 
 
 def _check_citations(spec: dict[str, Any]) -> None:
@@ -82,12 +173,15 @@ def load_inputs(path: str | Path) -> dict[str, Any]:
                 raise ValueError(f"scenario {sname!r}: unknown class {cname!r}")
             _check_inputs(f"scenario {sname!r}, class {cname!r}", spec["classes"][cname]["method"], over)
     _check_citations(spec)
+    check_costs(spec)
     return spec
 
 
 def project(spec: dict[str, Any]) -> list[dict[str, Any]]:
     """One row per (asset class, scenario); rates in percent per year."""
     horizon = spec.get("horizon_years", 10)
+    check_costs(spec)
+    costs = spec.get("costs")
     rows = []
     for cname, cls in spec["classes"].items():
         for sname in SCENARIOS:
@@ -105,6 +199,15 @@ def project(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 "real_growth_pct_per_yr": a.real_growth * 100.0,
                 "price_vs_anchor_pct": None if a.valuation_gap is None else a.valuation_gap * 100.0,
             })
+            if costs is not None:
+                cc = _class_costs(costs, cname)
+                infl = (costs.get("inflation_fraction_per_yr") or {}).get(sname)
+                net = net_real_return(ret, **cc, inflation_fraction_per_yr=infl if cc["tax_rate_fraction"] else None)
+                rows[-1].update({
+                    "fee_fraction_per_yr": float(cc["fee_fraction_per_yr"]),
+                    "tax_rate_fraction": float(cc["tax_rate_fraction"]),
+                    "net_real_return_pct_per_yr": net * 100.0,
+                })
     return rows
 
 

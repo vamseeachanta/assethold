@@ -57,15 +57,18 @@ def _names(items: list[tuple[str, float]]) -> str:
 
 def _table(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]]) -> list[str]:
     by = {(r["asset_class"], r["scenario"]): r for r in rows}
+    net = "net_real_return_pct_per_yr" in rows[0]
     out = [
-        "| Class | Base | Higher inflation | Policy normalised | Low | High | Price vs anchor (%) |",
-        "|---|---|---|---|---|---|---|",
+        "| Class | Base | Higher inflation | Policy normalised | Low | High | Price vs anchor (%) |"
+        + (" Base net of fees and tax |" if net else ""),
+        "|---|---|---|---|---|---|---|" + ("---|" if net else ""),
     ]
     for name, s in summary.items():
         cells = [_pct(by[(name, sc)]["real_return_pct_per_yr"]) for sc in SCENARIOS]
         out.append(
             f"| {name} | {' | '.join(cells)} | {_pct(s['low_pct_per_yr'])} | "
             f"{_pct(s['high_pct_per_yr'])} | {_gap(s['price_vs_anchor_pct'])} |"
+            + (f" {_pct(by[(name, 'base')]['net_real_return_pct_per_yr'])} |" if net else "")
         )
     return out
 
@@ -87,6 +90,15 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
     negative_income = [n for n in names if inc[n] < 0]
     no_income = [n for n in names if inc[n] == 0]
     h = f"{horizon:g}"
+    if "net_real_return_pct_per_yr" in rows[0]:
+        cost = {n: base[n] - by[(n, "base")]["net_real_return_pct_per_yr"] for n in names}
+        most = max(names, key=lambda n: cost[n])
+        least = min(names, key=lambda n: cost[n])
+        fees_ev = (f" The base return after fees and tax is lower by {_pct(cost[least])} ({least}) to "
+                   f"{_pct(cost[most])} %/yr ({most}): {most} goes from {_pct(base[most])} to "
+                   f"{_pct(by[(most, 'base')]['net_real_return_pct_per_yr'])} %/yr real (Table 1, last column).")
+    else:
+        fees_ev = " Fees and tax are not modelled here."
 
     if "cash" in summary:
         cash = summary["cash"]
@@ -122,7 +134,7 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
     return [
         "- **Know your real return after inflation, fees and tax.** Evidence: from the base to the "
         f"higher-inflation scenario the largest change is {drop}, {_pct(base[drop])} to "
-        f"{_pct(ret[(drop, 'higher_inflation')])} %/yr real (Table 1). Fees and tax are not modelled here.",
+        f"{_pct(ret[(drop, 'higher_inflation')])} %/yr real (Table 1).{fees_ev}",
         "- **Keep costs low.** Evidence: a cost of 1 %/yr comes off the real return almost point for "
         f"point; over {h} years it leaves {0.99 ** horizon:.3f} of the ending wealth the same return "
         "would give without it.",
@@ -192,8 +204,11 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
 
     md += ["## Real returns", ""]
     md += _table(rows, summary)
+    costs = spec.get("costs")
     md += ["", f"Table 1. Annual real return over {horizon:g} years by scenario, %/yr; low and high over "
-           "the three scenarios; price against its anchor, % (base inputs).", ""]
+           "the three scenarios; price against its anchor, % (base inputs)"
+           + ("; base real return net of the input file's fees and tax, %/yr." if costs is not None else "."),
+           ""]
 
     md += ["## Method in brief", "",
            "Each class gets a fundamental anchor, and its annual real return over the horizon H is:", "",
@@ -211,6 +226,8 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
         else:
             text = "not established; the input file cites no source for this class"
         md.append(f"- {name} ({cls['method']}): {text}.")
+    if costs is not None:
+        md.append(f"- fees and tax: {costs.get('basis') or 'not established; the input file gives no basis'}.")
     if spec.get("source_note"):
         md += ["", f"Input file note: {spec['source_note']}"]
 
@@ -222,7 +239,10 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
            "- [ ] Cited inputs for every class from the #43 tables, with retrieval dates, in place of "
            "SYNTHETIC values." if synthetic else
            "- [ ] Refresh the inputs when the #43 tables are rebuilt, with retrieval dates.",
-           "- [ ] Fees and tax as scenario inputs, so the first practice point carries a number.",
+           *([] if costs is not None else
+             ["- [ ] Fees and tax as scenario inputs, so the first practice point carries a number."]),
+           *(["- [ ] Tax deferral on unrealised gains and relief on losses: the net return taxes the "
+              "whole nominal return each year."] if costs is not None else []),
            "- [ ] Partial reversion of the price gap once a published reversion speed is cited.",
            "- [ ] Ranges from the historical dispersion of 10-year real returns beside the scenario ranges.",
            ""]
