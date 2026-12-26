@@ -46,6 +46,8 @@ portfolio_returns       -- Weighted blend of per-symbol return Series
 simulate_paths          -- Core Monte Carlo path simulator (N x steps)
 project_value           -- High-level projection -> ProjectionResult
 project_horizons        -- Multi-horizon outlook table
+simulate_portfolio_paths -- Correlated multi-symbol paths from the covariance matrix
+project_portfolio_value -- Multi-symbol projection -> ProjectionResult
 fan_chart_spec          -- Structured spec the plotting layer consumes
 fan_chart_figure        -- Plotly figure of a fan-chart spec
 write_fan_chart         -- Write the fan chart as HTML or PNG
@@ -96,6 +98,8 @@ OUTLOOK_CAVEATS: tuple[str, ...] = (
 
 # The caveat that :func:`format_outlook_table` qualifies when cash flows are modelled.
 _HELD_UNCHANGED = OUTLOOK_CAVEATS[1]
+# Replaces the held-unchanged caveat for project_portfolio_value(..., rebalance="daily").
+_DAILY_REBALANCE = "Projection rebalances to the starting weights every trading day"
 
 # Column labels for the default percentiles.
 _PERCENTILE_NAMES: dict[float, str] = {10.0: "bear", 50.0: "median", 90.0: "bull"}
@@ -491,6 +495,170 @@ def project_horizons(
 
 
 # ---------------------------------------------------------------------------
+# Multi-symbol paths from the covariance matrix (issue #13)
+# ---------------------------------------------------------------------------
+
+_REBALANCE_MODES = ("none", "daily")
+
+
+def _psd_factor(cov: np.ndarray) -> np.ndarray:
+    """Matrix ``F`` with ``F @ F.T == cov`` for a symmetric positive semi-definite ``cov``.
+
+    An eigen-decomposition is used instead of a Cholesky factor so that a
+    singular matrix (a symbol with zero variance, or two perfectly
+    correlated symbols) is accepted. Eigenvalues within rounding of zero
+    are set to zero; a clearly negative eigenvalue is refused.
+    """
+    values, vectors = np.linalg.eigh(cov)
+    scale = max(float(np.max(np.abs(values))), 0.0)
+    if values.min() < -1e-12 * max(scale, 1e-300):
+        raise ValueError("the return covariance matrix is not positive semi-definite")
+    values = np.clip(values, 0.0, None)
+    factor: np.ndarray = vectors * np.sqrt(values)
+    return factor
+
+
+def simulate_portfolio_paths(
+    returns_by_symbol: Mapping[str, pd.Series],
+    horizon_days: int,
+    n_paths: int = 1000,
+    weights: Optional[Mapping[str, float]] = None,
+    seed: Optional[int] = None,
+    start_value: float = 1.0,
+    rebalance: str = "none",
+    min_observations: int = 2,
+) -> dict[str, Any]:
+    """Simulate correlated per-symbol paths and the portfolio value (issue #13).
+
+    The daily *log* returns of the symbols, aligned on their common dates
+    (inner join, as :func:`return_covariance` does), give a mean vector
+    ``mu`` and a sample covariance matrix ``S`` (ddof=1). Each simulated
+    day draws ``x = mu + F z`` with ``z`` standard normal and ``F F' = S``,
+    so the symbols keep the historical correlation. This is the
+    multivariate form of the ``"gbm"`` model of :func:`simulate_paths`; with
+    one symbol and the same seed it gives the same paths.
+
+    ``rebalance="none"`` (default) holds the starting weights as units:
+    ``V_t = V_0 sum_i w_i G_i(t)``, with ``G_i(t)`` the cumulative gross
+    growth of symbol ``i``. ``rebalance="daily"`` resets to the weights
+    every day: ``V_t = V_{t-1} sum_i w_i g_i(t)``, the path a blended
+    return series (:func:`portfolio_returns`) describes.
+
+    Returns a dict: ``paths`` (n_paths x horizon_days+1) portfolio values,
+    ``symbol_growth`` (n_paths x horizon_days+1 x n_symbols) cumulative
+    gross growth per symbol starting at 1, ``symbols``, ``weights``,
+    ``log_mean`` and ``log_covariance`` (daily), ``n_observations`` and
+    ``rebalance``.
+    """
+    if horizon_days < 1:
+        raise ValueError("horizon_days must be >= 1")
+    if n_paths < 1:
+        raise ValueError("n_paths must be >= 1")
+    if rebalance not in _REBALANCE_MODES:
+        raise ValueError(f"rebalance must be one of {_REBALANCE_MODES}, got {rebalance!r}")
+    if not returns_by_symbol:
+        raise ValueError("returns_by_symbol must be non-empty")
+
+    frame = pd.DataFrame(dict(returns_by_symbol)).dropna()
+    if len(frame) < min_observations:
+        raise ValueError(
+            f"{len(frame)} common dated observations across "
+            f"{list(returns_by_symbol)}; at least {min_observations} are needed"
+        )
+    symbols = [str(s) for s in frame.columns]
+    if weights is None:
+        w = np.full(len(symbols), 1.0 / len(symbols))
+    else:
+        w = np.array([float(weights.get(sym, 0.0)) for sym in frame.columns], dtype=float)
+        if np.any(w < 0):
+            raise ValueError("weights must not be negative")
+        if w.sum() <= 0:
+            raise ValueError("weights must sum to a positive number")
+        w = w / w.sum()
+
+    log_r = np.log1p(frame.values.astype(float))
+    mu = log_r.mean(axis=0)
+    cov = np.atleast_2d(np.cov(log_r, rowvar=False, ddof=1))
+    factor = _psd_factor(cov)
+
+    rng = np.random.default_rng(seed)
+    z = rng.standard_normal(size=(n_paths, horizon_days, len(symbols)))
+    step_log = mu + z @ factor.T                     # (n_paths, horizon_days, n_symbols)
+
+    symbol_growth = np.ones((n_paths, horizon_days + 1, len(symbols)))
+    symbol_growth[:, 1:, :] = np.exp(np.cumsum(step_log, axis=1))
+
+    paths = np.empty((n_paths, horizon_days + 1))
+    if rebalance == "none":
+        paths[:] = float(start_value) * (symbol_growth @ w)
+    else:
+        paths[:, 0] = float(start_value)
+        paths[:, 1:] = float(start_value) * np.cumprod(np.exp(step_log) @ w, axis=1)
+
+    return {
+        "paths": paths,
+        "symbol_growth": symbol_growth,
+        "symbols": symbols,
+        "weights": {sym: float(w[i]) for i, sym in enumerate(symbols)},
+        "log_mean": mu,
+        "log_covariance": cov,
+        "n_observations": int(len(frame)),
+        "rebalance": rebalance,
+    }
+
+
+def project_portfolio_value(
+    returns_by_symbol: Mapping[str, pd.Series],
+    horizon_days: int,
+    start_value: float = 1.0,
+    n_paths: int = 1000,
+    weights: Optional[Mapping[str, float]] = None,
+    percentiles: Sequence[float] = DEFAULT_PERCENTILES,
+    seed: Optional[int] = None,
+    n_sample_paths: int = 50,
+    rebalance: str = "none",
+) -> ProjectionResult:
+    """Percentile bands of a multi-symbol portfolio from correlated paths.
+
+    The paths come from :func:`simulate_portfolio_paths`; the result has the
+    form of :func:`project_value` (model ``"mvn_gbm"``), so
+    :func:`fan_chart_spec` and :func:`format_outlook_table` take it.
+    Cash flows are not modelled here.
+    """
+    pcts = tuple(float(p) for p in percentiles)
+    sim = simulate_portfolio_paths(
+        returns_by_symbol, horizon_days=horizon_days, n_paths=n_paths, weights=weights,
+        seed=seed, start_value=start_value, rebalance=rebalance,
+    )
+    paths = sim["paths"]
+    band_matrix = np.percentile(paths, pcts, axis=0)
+    return ProjectionResult(
+        start_value=float(start_value),
+        horizon_days=int(horizon_days),
+        percentiles=pcts,
+        terminal={p: float(band_matrix[i, -1]) for i, p in enumerate(pcts)},
+        bands={p: band_matrix[i] for i, p in enumerate(pcts)},
+        steps=np.arange(horizon_days + 1),
+        sample_paths=paths[: min(n_sample_paths, paths.shape[0])].copy(),
+        model="mvn_gbm",
+        seed=seed,
+        meta={
+            "n_paths": int(n_paths),
+            "symbols": sim["symbols"],
+            "weights": sim["weights"],
+            "rebalance": rebalance,
+            "n_observations": sim["n_observations"],
+            "block_length": None,
+            "contribution": 0.0,
+            "contribution_every_days": None,
+            "total_contributed": 0.0,
+            "dividend_yield": 0.0,
+            "dividend_every_days": 63,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
 # Fan-chart spec (structured data for the plotting layer)
 # ---------------------------------------------------------------------------
 
@@ -667,6 +835,8 @@ def format_outlook_table(
     The model and seed line and :data:`OUTLOOK_CAVEATS` follow the table.
     When the result models cash flows (contributions or reinvested
     dividends), the held-unchanged caveat names them as the exception.
+    A daily-rebalanced multi-symbol result (:func:`project_portfolio_value`)
+    states the daily rebalancing in place of that caveat.
 
     Raises ``ValueError`` when ``results`` is empty, when the horizons do
     not share one start value, or when a requested percentile is missing
@@ -703,8 +873,12 @@ def format_outlook_table(
     if flows:
         lines.append(flows)
     lines += ["", "Caveats:"]
-    lines += [f"- {_HELD_UNCHANGED} apart from the cash flows stated above"
-              if flows and c == _HELD_UNCHANGED else f"- {c}" for c in OUTLOOK_CAVEATS]
+    for c in OUTLOOK_CAVEATS:
+        if c == _HELD_UNCHANGED and first.meta.get("rebalance") == "daily":
+            c = _DAILY_REBALANCE
+        elif c == _HELD_UNCHANGED and flows:
+            c = f"{_HELD_UNCHANGED} apart from the cash flows stated above"
+        lines.append(f"- {c}")
     return "\n".join(lines)
 
 
