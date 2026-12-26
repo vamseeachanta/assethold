@@ -514,7 +514,8 @@ def _psd_factor(cov: np.ndarray) -> np.ndarray:
     if values.min() < -1e-12 * max(scale, 1e-300):
         raise ValueError("the return covariance matrix is not positive semi-definite")
     values = np.clip(values, 0.0, None)
-    return vectors * np.sqrt(values)
+    factor: np.ndarray = vectors * np.sqrt(values)
+    return factor
 
 
 def simulate_portfolio_paths(
