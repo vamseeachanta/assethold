@@ -31,7 +31,7 @@ def test_registered_workflow_runs_and_produces_outputs(workflow):
 
 
 # Routers that write a screening verdict so far (issue #29); the others follow.
-SCREENED_BASENAMES = {"risk_metrics", "options", "market_alerts"}
+SCREENED_BASENAMES = {"risk_metrics", "options", "market_alerts", "portfolio"}
 
 
 @pytest.mark.parametrize(

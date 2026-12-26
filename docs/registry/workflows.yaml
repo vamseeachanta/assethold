@@ -12,6 +12,7 @@ workflows:
     outputs:
       - examples/workflows/portfolio/outputs/positions.csv
       - examples/workflows/portfolio/outputs/allocation.csv
+      - examples/workflows/portfolio/outputs/summary.json
     result:
       kind: files
     market_data_as_of: "2026-06-27"
