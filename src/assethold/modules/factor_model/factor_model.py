@@ -7,8 +7,10 @@ nothing is downloaded. The fit is :func:`assethold.factor_model.fit_fama_french`
 French-library column names in decimal returns) or ``"french"`` (an unzipped
 Kenneth R. French Data Library CSV in percent, read by
 :func:`assethold.factor_model.read_french_factors`). Each return date must have
-a factor row; factor rows outside the return dates are not used. No value is
-filled or dropped.
+a factor row; factor rows outside the return dates are not used. Return dates
+must be strictly increasing (the HAC lags pair adjacent rows); rows out of
+order or a repeated date are refused, not sorted. No value is filled or
+dropped.
 """
 from __future__ import annotations
 
@@ -25,6 +27,21 @@ def _key_index(values, like: pd.Index) -> pd.Index:
     if isinstance(like, pd.PeriodIndex):
         return pd.PeriodIndex(pd.to_datetime(pd.Index(values).astype(str)), freq=like.freq)
     return pd.DatetimeIndex(pd.to_datetime(pd.Index(values).astype(str)))
+
+
+def _check_increasing(index: pd.Index) -> None:
+    """Refuse return dates that are not strictly increasing.
+
+    The Newey-West (HAC) lags pair adjacent rows, so rows out of date order
+    or a repeated date would give wrong standard errors and t statistics.
+    Nothing is sorted or dropped for the caller.
+    """
+    for i in range(1, len(index)):
+        if not index[i] > index[i - 1]:
+            raise ValueError(
+                "return dates must be strictly increasing: data row "
+                f"{i} ({index[i - 1]}) is followed by data row {i + 1} ({index[i]})"
+            )
 
 
 def _read_factors(path: str, fmt: str, date_column: str) -> pd.DataFrame:
@@ -92,6 +109,7 @@ class FactorModelWorkflow:
         if date_column not in returns.columns:
             raise ValueError(f"returns file has no {date_column!r} column")
         returns.index = _key_index(returns.pop(date_column), factors.index)
+        _check_increasing(returns.index)
         missing = returns.index.difference(factors.index)
         if len(missing):
             raise ValueError(f"no factor row for return dates: {[str(d) for d in missing]}")

@@ -136,3 +136,27 @@ def test_unknown_asset_and_bad_format_are_refused(tmp_path):
         FactorModelWorkflow().router(_cfg(tmp_path, assets=["MISSING"]))
     with pytest.raises(ValueError, match="factors_format"):
         FactorModelWorkflow().router(_cfg(tmp_path, factors_format="xlsx"))
+
+
+def _write_returns(tmp_path, frame):
+    frame.to_csv(tmp_path / "returns.csv", index=False)
+
+
+def test_shuffled_return_rows_are_refused(tmp_path):
+    # Newey-West lags pair adjacent rows, so rows out of date order give wrong HAC errors.
+    cfg = _cfg(tmp_path, cov_type="hac", hac_lags=2)
+    returns = _returns(_factors())
+    order = list(range(N))
+    order[3], order[4] = order[4], order[3]
+    _write_returns(tmp_path, returns.iloc[order])
+    with pytest.raises(ValueError, match=r"strictly increasing.*2020-05.*2020-04"):
+        FactorModelWorkflow().router(cfg)
+    assert not (tmp_path / "out" / "coefficients.csv").exists()
+
+
+def test_repeated_return_date_is_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    returns = _returns(_factors())
+    _write_returns(tmp_path, pd.concat([returns.iloc[:6], returns.iloc[5:]], ignore_index=True))
+    with pytest.raises(ValueError, match=r"strictly increasing.*2020-06.*2020-06"):
+        FactorModelWorkflow().router(cfg)
