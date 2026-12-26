@@ -23,6 +23,14 @@ Two simulation models are supported:
   ``block_length`` has no default; the caller chooses it (for example
   126 trading days for 6-month blocks).
 
+Cash flows (issue #13) are caller inputs and off by default:
+``contribution`` adds a fixed cash amount (DCA) at the end of every
+``contribution_every_days`` steps, and ``dividend_yield`` (annual fraction)
+is reinvested every ``dividend_every_days`` steps as a payment of
+``dividend_yield * dividend_every_days / 252`` of the value. Pass a
+dividend yield only with price-only returns; total-return (adjusted)
+histories already hold the dividends.
+
 All randomness flows through an explicit ``numpy`` ``Generator`` seeded
 by the ``seed`` argument, so results are deterministic for a given seed.
 
@@ -230,6 +238,10 @@ def simulate_paths(
     seed: Optional[int] = None,
     start_value: float = 1.0,
     block_length: Optional[int] = None,
+    contribution: float = 0.0,
+    contribution_every_days: Optional[int] = None,
+    dividend_yield: float = 0.0,
+    dividend_every_days: int = 63,
 ) -> np.ndarray:
     """Simulate Monte Carlo value paths from historical daily returns.
 
@@ -255,6 +267,16 @@ def simulate_paths(
         Trading days per block for ``"block_bootstrap"`` (required there,
         1 <= block_length <= number of finite observations). Refused for
         the other models.
+    contribution:
+        Cash added at the end of every ``contribution_every_days`` steps
+        (DCA). Default 0: no contributions.
+    contribution_every_days:
+        Steps between contributions; required when ``contribution`` > 0.
+    dividend_yield:
+        Annual dividend yield as a fraction (0.03 for 3 %), reinvested.
+        Use only with price-only returns. Default 0.
+    dividend_every_days:
+        Steps between dividend payments (63, about quarterly, by default).
 
     Returns
     -------
@@ -274,6 +296,7 @@ def simulate_paths(
 
     if block_length is not None and model != "block_bootstrap":
         raise ValueError("block_length only applies to model 'block_bootstrap'")
+    _check_cash_flows(contribution, contribution_every_days, dividend_yield, dividend_every_days)
 
     rng = np.random.default_rng(seed)
 
@@ -307,11 +330,43 @@ def simulate_paths(
             f"unknown model {model!r}; use 'gbm', 'bootstrap' or 'block_bootstrap'"
         )
 
-    cum = np.cumprod(step_growth, axis=1)
+    if dividend_yield > 0:
+        payment = dividend_yield * dividend_every_days / TRADING_DAYS_PER_YEAR
+        paid = np.arange(1, horizon_days + 1) % dividend_every_days == 0
+        step_growth = step_growth * np.where(paid, 1.0 + payment, 1.0)
+
     paths = np.empty((n_paths, horizon_days + 1), dtype=float)
     paths[:, 0] = start_value
-    paths[:, 1:] = start_value * cum
+    if contribution > 0:
+        # V_t = V_{t-1} * g_t + c_t, stepped so each payment grows with its own path.
+        cash = np.where(np.arange(1, horizon_days + 1) % contribution_every_days == 0,
+                        float(contribution), 0.0)
+        value = np.full(n_paths, float(start_value))
+        for t in range(horizon_days):
+            value = value * step_growth[:, t] + cash[t]
+            paths[:, t + 1] = value
+    else:
+        paths[:, 1:] = start_value * np.cumprod(step_growth, axis=1)
     return paths
+
+
+def _check_cash_flows(
+    contribution: float,
+    contribution_every_days: Optional[int],
+    dividend_yield: float,
+    dividend_every_days: int,
+) -> None:
+    if not (math.isfinite(contribution) and contribution >= 0):
+        raise ValueError(f"contribution must be a finite amount >= 0, got {contribution!r}")
+    if contribution > 0:
+        if contribution_every_days is None:
+            raise ValueError("contribution_every_days is required when contribution > 0")
+        if int(contribution_every_days) < 1:
+            raise ValueError("contribution_every_days must be >= 1")
+    if not (math.isfinite(dividend_yield) and 0 <= dividend_yield < 1):
+        raise ValueError(f"dividend_yield must be a fraction in [0, 1), got {dividend_yield!r}")
+    if int(dividend_every_days) < 1:
+        raise ValueError("dividend_every_days must be >= 1")
 
 
 # ---------------------------------------------------------------------------
@@ -328,6 +383,10 @@ def project_value(
     seed: Optional[int] = None,
     n_sample_paths: int = 50,
     block_length: Optional[int] = None,
+    contribution: float = 0.0,
+    contribution_every_days: Optional[int] = None,
+    dividend_yield: float = 0.0,
+    dividend_every_days: int = 63,
 ) -> ProjectionResult:
     """Project future value with percentile bands over one horizon.
 
@@ -345,7 +404,12 @@ def project_value(
         seed=seed,
         start_value=start_value,
         block_length=block_length,
+        contribution=contribution,
+        contribution_every_days=contribution_every_days,
+        dividend_yield=dividend_yield,
+        dividend_every_days=dividend_every_days,
     )
+    n_payments = horizon_days // contribution_every_days if contribution > 0 else 0
 
     # Percentile across paths at every step -> shape (len(pcts), steps).
     band_matrix = np.percentile(paths, pcts, axis=0)
@@ -366,7 +430,15 @@ def project_value(
         sample_paths=sample_paths,
         model=model,
         seed=seed,
-        meta={"n_paths": int(n_paths), "block_length": block_length},
+        meta={
+            "n_paths": int(n_paths),
+            "block_length": block_length,
+            "contribution": float(contribution),
+            "contribution_every_days": contribution_every_days,
+            "total_contributed": float(contribution) * n_payments,
+            "dividend_yield": float(dividend_yield),
+            "dividend_every_days": int(dividend_every_days),
+        },
     )
 
 
@@ -379,6 +451,10 @@ def project_horizons(
     model: str = "gbm",
     seed: Optional[int] = None,
     block_length: Optional[int] = None,
+    contribution: float = 0.0,
+    contribution_every_days: Optional[int] = None,
+    dividend_yield: float = 0.0,
+    dividend_every_days: int = 63,
 ) -> dict[str, ProjectionResult]:
     """Project across several named horizons (issue #28 outlook table).
 
@@ -397,6 +473,10 @@ def project_horizons(
             model=model,
             seed=seed,
             block_length=block_length,
+            contribution=contribution,
+            contribution_every_days=contribution_every_days,
+            dividend_yield=dividend_yield,
+            dividend_every_days=dividend_every_days,
         )
     return out
 
@@ -483,6 +563,22 @@ def fan_chart_spec(
 # Terminal outlook table
 # ---------------------------------------------------------------------------
 
+def _cash_flow_line(meta: Mapping[str, Any], money: Any) -> str:
+    """One line naming the modelled cash flows, or "" when there are none."""
+    parts = []
+    if meta.get("contribution", 0.0) > 0:
+        parts.append(
+            f"contribution {money(meta['contribution'])} every "
+            f"{meta['contribution_every_days']} trading days"
+        )
+    if meta.get("dividend_yield", 0.0) > 0:
+        parts.append(
+            f"dividends {meta['dividend_yield'] * 100:g} % a year reinvested every "
+            f"{meta['dividend_every_days']} trading days"
+        )
+    return ("Cash flows (values above include them): " + "; ".join(parts)) if parts else ""
+
+
 def format_outlook_table(
     results: Mapping[str, ProjectionResult],
     as_of: Optional[str] = None,
@@ -526,7 +622,11 @@ def format_outlook_table(
     for (label, _), row in zip(items, cells):
         lines.append(f"{label}:".ljust(label_width) + "".join(c.rjust(width) for c in row))
     seed = "unseeded" if first.seed is None else f"seed {first.seed}"
-    lines += ["", f"Model: {first.model}, {seed}", "", "Caveats:"]
+    lines += ["", f"Model: {first.model}, {seed}"]
+    flows = _cash_flow_line(first.meta, money)
+    if flows:
+        lines.append(flows)
+    lines += ["", "Caveats:"]
     lines += [f"- {c}" for c in OUTLOOK_CAVEATS]
     return "\n".join(lines)
 
