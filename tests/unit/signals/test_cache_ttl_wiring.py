@@ -1,4 +1,5 @@
-"""ABOUTME: Regression tests for issue #42 — settings.cache_ttl_hours wiring.
+"""ABOUTME: Regression tests for issue #21 (old private #42) —
+settings.cache_ttl_hours wiring.
 ABOUTME: Asserts watchlist.yml:settings.cache_ttl_hours reaches
 StockDataSource.cache_ttl via watchlist_runner.main, plus a TTL-boundary
 stale/fresh flip on a controlled-mtime cache file. No network access."""
@@ -28,7 +29,7 @@ def _write_watchlist(path: Path, cache_ttl_hours: int) -> Path:
 def test_settings_cache_ttl_hours_reaches_source_via_main(tmp_path, monkeypatch):
     """settings.cache_ttl_hours in watchlist.yml -> runner._source.cache_ttl.
 
-    Acceptance criterion for #42: modifying settings.cache_ttl_hours in a test
+    Acceptance criterion for #21: modifying settings.cache_ttl_hours in a test
     YAML is reflected in the runner's self._source.cache_ttl. We capture the
     real WatchlistRunner that main() constructs and read its source.
     """
