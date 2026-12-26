@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 import pandas as pd
 
+from assethold.dividends.dca_alert import dca_capture_alert
+from assethold.dividends.ex_date_calendar import fetch_ex_dates
+from assethold.dividends.projection import growth_rate_yoy, project_income
 from assethold.logging_config import setup_logging
 from assethold.portfolio.allocation import (
     AllocationRow,
@@ -21,6 +24,7 @@ from assethold.portfolio.allocation import (
 )
 from assethold.portfolio.ingest import load_all_csvs, load_config
 from assethold.portfolio.positions import (
+    Position,
     buying_cadence,
     compute_positions,
     dividend_summary,
@@ -39,6 +43,65 @@ def _format_currency(val: float) -> str:
 
 def _format_pct(val: float) -> str:
     return f"{val:+.2f}%"
+
+
+def _dividend_calendar(
+    positions: dict[str, Position], cadence: dict, today: date
+) -> list[str]:
+    """Show upcoming ex-dates and estimated income on existing shares."""
+    held = [sym for sym, pos in positions.items() if pos.shares > 0]
+    end = (pd.Timestamp(today) + pd.DateOffset(years=1)).date()
+    events = fetch_ex_dates(held, lookahead_days=(end - today).days, as_of=today)
+    growth = growth_rate_yoy(events, as_of=today)
+    lines = [_header("DIVIDEND CALENDAR — next 30 days")]
+    for symbol, rows in events.items():
+        pos = positions[symbol]
+        future = [row for row in rows if row.source != "historical"]
+        if not future or future[0].source == "estimated":
+            lines.append(f"  {symbol}  calendar unavailable")
+        for row in future:
+            if (row.ex_date - today).days > 30:
+                break
+            amount = (
+                _format_currency(pos.shares * row.amount_per_share)
+                if row.amount_per_share is not None else "amount unavailable"
+            )
+            lines.append(f"  {symbol}  {row.ex_date} ({row.source})  {amount}")
+        if symbol in growth:
+            change = _format_pct(growth[symbol] * 100)
+            lines.append(f"  {symbol}  Dividend per share YoY {change}")
+
+        interval = cadence.get(symbol, {}).get("interval_days", 0)
+        last_buy = pos.last_buy_date
+        if interval > 0 and last_buy is not None and pd.notna(last_buy):
+            due = last_buy.date() + timedelta(days=interval)
+            alert = dca_capture_alert(future, due, as_of=today)
+            if alert and alert.source == "estimated":
+                lines.append(
+                    f"  {symbol}  DCA due {due}. Verify the estimated ex-date "
+                    f"{alert.ex_date} before changing the purchase date."
+                )
+            elif alert:
+                lines.append(
+                    f"  {symbol}  DCA due {due}. Buy before {alert.ex_date} "
+                    f"({alert.source}) to qualify for the dividend."
+                )
+
+    income = project_income(positions, events, "monthly")
+    if income.empty:
+        lines.append("  No dividend income estimate available.")
+    else:
+        months = pd.PeriodIndex(income["period"], freq="M")
+        next_month = pd.Period(today, "M") + 1
+        next_quarter = pd.Period(today, "Q") + 1
+        amounts = income["income"]
+        monthly = amounts[months == next_month].sum()
+        quarterly = amounts[months.asfreq("Q") == next_quarter].sum()
+        lines.append("  Estimates by ex-date using current shares and last payout.")
+        lines.append(f"  Next month ({next_month}) {_format_currency(monthly)}")
+        lines.append(f"  Next quarter ({next_quarter}) {_format_currency(quarterly)}")
+        lines.append(f"  Next 12 months {_format_currency(amounts.sum())}")
+    return lines
 
 
 def generate_report(
@@ -195,6 +258,8 @@ def generate_report(
             )
         total_divs = div_df["total_dividends"].sum()
         lines.append(f"\n  All-time dividends received: {_format_currency(total_divs)}")
+
+    lines.extend(_dividend_calendar(positions, dca_config, now.date()))
 
     # ── Section 6: New Money Split (if requested) ──
     if new_money and new_money > 0:
