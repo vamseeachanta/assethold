@@ -1,7 +1,8 @@
 """Issue #14: the other CLIs configure loguru before they do any work.
 
 `python -m assethold` already calls `setup_logging` (tests/unit/test_main_module.py).
-These tests cover the daily-strategy CLI and the watchlist runner: logging is
+These tests cover the daily-strategy CLI, the watchlist runner, the appliance CLI
+and the portfolio reports CLI: logging is
 configured once, before the command's own work, and the console handler writes to
 the stderr the caller sees, so a test that captures output still sees it.
 """
@@ -14,6 +15,8 @@ import pytest
 from loguru import logger
 
 from assethold.analysis.daily_strategy import __main__ as daily_main
+from assethold.modules.appliances import appliance_cli
+from assethold.portfolio import reports
 from assethold.signals import watchlist_runner
 
 
@@ -53,7 +56,35 @@ def test_watchlist_runner_sets_up_logging_before_its_work(monkeypatch):
     assert calls == ["setup_logging", "parser"]
 
 
-@pytest.mark.parametrize("module", [daily_main, watchlist_runner])
+def test_appliance_cli_sets_up_logging_before_its_work(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(appliance_cli, "setup_logging", lambda: calls.append("setup_logging"))
+
+    def _stop(argv) -> None:
+        calls.append("parse_args")
+        raise RuntimeError("stop after logging")
+
+    monkeypatch.setattr(appliance_cli, "_parse_args", _stop)
+    with pytest.raises(RuntimeError):
+        appliance_cli.main([])
+    assert calls == ["setup_logging", "parse_args"]
+
+
+def test_portfolio_reports_cli_sets_up_logging_before_its_work(monkeypatch, tmp_path):
+    calls: list[str] = []
+    monkeypatch.setattr(reports, "setup_logging", lambda: calls.append("setup_logging"))
+
+    def _report(data_dir, config, new_money) -> str:
+        calls.append("generate_report")
+        return "SYNTHETIC report"
+
+    monkeypatch.setattr(reports, "generate_report", _report)
+    monkeypatch.setattr(sys, "argv", ["reports", str(tmp_path)])
+    reports.main()
+    assert calls == ["setup_logging", "generate_report"]
+
+
+@pytest.mark.parametrize("module", [daily_main, watchlist_runner, appliance_cli, reports])
 def test_each_cli_imports_setup_logging_from_one_place(module):
     from assethold.logging_config import setup_logging
 

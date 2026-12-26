@@ -20,6 +20,7 @@ import sys
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+from assethold.logging_config import setup_logging
 from assethold.modules.appliances.appliance_inventory import ApplianceInventory
 from assethold.modules.appliances.appliance_model import (
     Appliance,
@@ -220,6 +221,7 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[List[str]] = None) -> None:
+    setup_logging()
     args = _parse_args(argv)
 
     if args.command == "status":
