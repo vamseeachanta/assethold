@@ -5,6 +5,6 @@
 Method and assumptions: ``docs/asset_value_method.md``.
 """
 
-from assethold.modules.asset_value import anchors, projection
+from assethold.modules.asset_value import anchors, projection, report
 
-__all__ = ["anchors", "projection"]
+__all__ = ["anchors", "projection", "report"]
