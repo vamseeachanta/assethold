@@ -28,11 +28,15 @@ def _restore_loguru():
 def test_daily_strategy_cli_sets_up_logging_before_its_work(monkeypatch):
     calls: list[str] = []
     monkeypatch.setattr(daily_main, "setup_logging", lambda: calls.append("setup_logging"))
-    monkeypatch.setattr(daily_main, "_parse_args", lambda argv: calls.append("parse") or
-                        pytest.fail("stop after logging"))
-    with pytest.raises(Exception):
+
+    def _stop(argv) -> None:
+        calls.append("parse_args")
+        raise RuntimeError("stop after logging")
+
+    monkeypatch.setattr(daily_main, "_parse_args", _stop)
+    with pytest.raises(RuntimeError):
         daily_main.main([])
-    assert calls[0] == "setup_logging"
+    assert calls == ["setup_logging", "parse_args"]
 
 
 def test_watchlist_runner_sets_up_logging_before_its_work(monkeypatch):
