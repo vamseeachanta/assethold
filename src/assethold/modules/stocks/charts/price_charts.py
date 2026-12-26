@@ -47,7 +47,8 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return fig.to_json()
+        figure_json: str = fig.to_json()
+        return figure_json
 
     @staticmethod
     def create_volume_on_balance(cfg: dict[str, Any]) -> str:
@@ -77,7 +78,8 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return fig.to_json()
+        figure_json: str = fig.to_json()
+        return figure_json
 
     @staticmethod
     def create_ob_volume_chart(cfg: dict[str, Any]) -> str:
@@ -107,7 +109,8 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return fig.to_json()
+        figure_json: str = fig.to_json()
+        return figure_json
 
     @staticmethod
     def create_volume_all_chart(cfg: dict[str, Any]) -> str:
@@ -145,4 +148,5 @@ class PriceCharts:
             xaxis_title="Date",
             yaxis_title="Value",
         )
-        return fig.to_json()
+        figure_json: str = fig.to_json()
+        return figure_json
