@@ -5,12 +5,14 @@ from pathlib import Path
 import pandas as pd
 
 from assethold.modules.workflow_io import (
+    current_input_file,
     output_path,
     record_outputs,
     section,
     write_summary,
     write_text,
 )
+from assethold.modules.workflow_report import write_html_report
 from assethold.risk_metrics import PortfolioRisk
 
 # Lenient defaults of the optional ``screening:`` block (plan in issue #29).
@@ -73,6 +75,20 @@ class RiskMetricsWorkflow:
         )
         summary_file = write_summary(summary_path, screening_status=status, details=details)
 
-        return record_outputs(
-            cfg, "risk_metrics", [metrics_file, report_file, summary_file]
-        )
+        written = [metrics_file, report_file, summary_file]
+        source = current_input_file()
+        if source is not None:  # no input file on the embed path: no report
+            html_path = outputs.get("report_html") or str(
+                Path(outputs["metrics_csv"]).parent / "report.html"
+            )
+            written.append(write_html_report(
+                html_path,
+                title="Risk metrics",
+                screening_status=status,
+                tables={"Risk metrics": pd.DataFrame([metrics])},
+                input_file=source,
+                details=details,
+                data_as_of=settings.get("data_as_of"),
+            ))
+
+        return record_outputs(cfg, "risk_metrics", written)

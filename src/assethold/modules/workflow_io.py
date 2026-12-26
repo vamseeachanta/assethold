@@ -32,6 +32,30 @@ def output_root(root: str) -> Iterator[None]:
         _output_root.reset(token)
 
 
+# Input file of the current run (#29). The engine sets it on the CLI path, so a
+# router can echo the run's input.yml in its report without adding a key to the
+# cfg (the saved cfg dump stays byte-identical). The embed path and a caller that
+# passes ``cfg`` directly have no input file: this stays ``None`` there.
+_input_file: ContextVar[Optional[str]] = ContextVar(
+    "assethold_input_file", default=None
+)
+
+
+@contextmanager
+def input_file(path: str) -> Iterator[None]:
+    """Make ``path`` the current run's input file for the duration."""
+    token = _input_file.set(path)
+    try:
+        yield
+    finally:
+        _input_file.reset(token)
+
+
+def current_input_file() -> Optional[str]:
+    """Return the current run's input file, or ``None`` when there is none."""
+    return _input_file.get()
+
+
 def section(cfg: dict, name: str) -> dict:
     if name not in cfg:
         raise KeyError(f"Missing workflow section: {name}")

@@ -24,7 +24,7 @@ from assethold.modules.risk_metrics.risk_metrics import RiskMetricsWorkflow
 from assethold.modules.stocks.stocks import Stocks
 
 from assethold.common.configure_embed import configure_embed
-from assethold.modules.workflow_io import output_root
+from assethold.modules.workflow_io import input_file, output_root
 
 
 def engine(
@@ -84,7 +84,11 @@ def engine(
 
     logging.info(f"{basename}, application ... START")
 
-    cfg_base = _dispatch(basename, cfg_base)
+    if inputfile is None:
+        cfg_base = _dispatch(basename, cfg_base)
+    else:
+        with input_file(inputfile):
+            cfg_base = _dispatch(basename, cfg_base)
 
     save_application_cfg(cfg_base=cfg_base)
     logging.info(f"{basename}, application ... END")
