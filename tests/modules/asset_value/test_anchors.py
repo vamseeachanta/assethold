@@ -269,3 +269,17 @@ def test_real_price_reversion_reproduces_erb_harvey_table_1(ending, real_return,
     r = projection.building_block_real_return(a.income_yield, a.real_growth, a.valuation_gap, 10)
     assert r == pytest.approx(real_return, abs=1e-4)
     assert (1.0 + r) * 1.02 - 1.0 == pytest.approx(nominal_at_2pct, abs=1e-4)
+
+
+def test_building_block_table_line_sums_to_its_total():
+    # Grinold, Kroner and Siegel (2011) Table 1, p. 56: the components the method doc
+    # lists must add to the printed total within the table's 0.01-point rounding.
+    import re
+
+    doc = (Path(__file__).resolve().parents[3] / "docs" / "asset_value_method.md").read_text(encoding="utf-8")
+    line = next(t for t in doc.splitlines() if "historical decomposition of the S&P 500 return" in t)
+    parts, total = line.split("total", 1)
+    values = [float(v) for v in re.findall(r"(\d+\.\d+) %", parts)]
+    stated = float(re.search(r"(\d+\.\d+) %", total).group(1))
+    assert stated == 9.87
+    assert abs(sum(values) - stated) <= 0.01 + 1e-9

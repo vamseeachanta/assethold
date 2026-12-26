@@ -54,7 +54,7 @@ Method sources. Six papers were read on 26 Dec 2026 from free copies and carry l
   - equity risk premium as the expected S&P 500 return less the 10-year bond yield over the next 10 years: Eq. (1), p. 54;
   - return as income return plus nominal earnings growth plus repricing: Eq. (2), p. 55; in full, R = D/P − ΔS + i + g + ΔPE (dividend yield, change in shares outstanding, inflation, real earnings growth, change in P/E): Eq. (3), p. 55;
   - the decomposition is an identity, not an assumption: p. 56;
-  - historical decomposition of the S&P 500 return, 1926-2010 (income 4.10 %, real EPS growth 1.91 %, inflation 2.99 %, P/E repricing 0.58 %, total 9.87 %): Table 1, p. 56;
+  - historical decomposition of the S&P 500 return, 1926-2010 (income 4.10 %, real EPS growth 1.91 %, inflation 2.99 %, P/E repricing 0.58 %, within-year reinvestment of dividends in the capital-gain index 0.28 %, total 9.87 %): Table 1 and its note b, p. 56. The five printed components sum to 9.86 %, 0.01 point below the printed total, a rounding gap in the table;
   - repricing term: nonzero only if the mispricing is believed to be fully corrected within the 10-year horizon; the 2002 note used −0.75 % a year (citing its p. 15, Chart 8), the 2011 chapter uses zero: pp. 66-67;
   - the built-up forecast, income return 1.98 % plus capital gain 5.05 % = 7.03 %, less a 3.40 % bond yield = 3.6 % premium: pp. 67-68;
   - geometric against arithmetic mean forecasts: Eq. (4), p. 68.
