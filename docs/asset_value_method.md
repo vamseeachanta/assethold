@@ -20,10 +20,18 @@ Rates are decimal fractions per year in code and percent per year in the output 
 | Gold, commodities | `real_price_reversion` | price deflated by CPI against its long-run mean real price | real price / mean − 1 | carry yield; real drift of the anchor |
 | Cash | `cash_tbill` | T-bill yield against inflation (exact Fisher relation) | none | the real T-bill yield; no reversion |
 
-Method sources. Two papers were read on 26 Dec 2026 from their public working-paper versions, and their locators are given below. The other papers were not read (scanned copies without a text layer, or hosts that refused the cloud network), so their equation and page locators are not established:
+Method sources. Three papers were read on 26 Dec 2026 from free copies and carry locators. The other papers gave no usable answer to the build network (HTTP 403 or 404 from aeaweb.org, nber.org, imf.org and people.duke.edu), so their equation and page locators are not established:
 
-- CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2).
-- Neutral real rate: Holston, K., Laubach, T. and Williams, J. C. (2017), "Measuring the natural rate of interest: International trends and determinants", *Journal of International Economics* 108. Read as Federal Reserve Bank of San Francisco Working Paper 2016-11 (December 2016): the natural rate r\* = g + z, Eq. (6), printed page 5 (PDF page 7), with the IS and Phillips-curve equations (4) and (5) on the same page. The paper estimates r\*; this module takes the neutral real rate as a caller input and does not estimate it.
+- CAPE and long-horizon returns: Campbell, J. Y. and Shiller, R. J. (1998), "Valuation Ratios and the Long-Run Stock Market Outlook", *Journal of Portfolio Management* 24(2), Winter 1998, pp. 11-26 (copy read: `http://www.econ.yale.edu/~shiller/online/jpmalt.pdf`, a scan of the journal pages). The paper has no numbered equations. Locators:
+  - definition of the price-smoothed earnings ratio, the January real stock price over the average of real earnings for the past ten years: p. 16;
+  - its series and its 1872-1997 mean of 15.3, the `cape_long_run_mean` comparison: Exhibit 4, Panel C, p. 15, with the text on p. 16;
+  - ten-year real price growth against that ratio, R² 37 %: Exhibit 6, Panel B, p. 17, with the text on p. 16.
+  The paper does not compare the earnings yield 1/CAPE with a real bond yield, so a source for that second check is not established.
+- Neutral real rate: Holston, K., Laubach, T. and Williams, J. C. (2017), "Measuring the natural rate of interest: International trends and determinants", *Journal of International Economics* 108. Locators are from the working-paper version that was read, Federal Reserve Bank of San Francisco Working Paper 2016-11, December 2016 (`https://www.frbsf.org/wp-content/uploads/wp2016-11.pdf`); the page numbers of the journal version are not established:
+  - natural rate as trend growth plus other determinants, r*(t) = g(t) + z(t): Eq. (6), p. 5;
+  - output gap driven by the real short-term rate less the natural rate: Eq. (4), p. 5;
+  - steady-state link of the natural rate to trend consumption growth: Eq. (1), p. 3.
+  The paper estimates r* with a Kalman filter; it gives no single long-run value, so the `neutral_real_rate` input still needs a cited estimate.
 - Housing: Himmelberg, C., Mayer, C. and Sinai, T. (2005), "Assessing High House Prices: Bubbles, Fundamentals and Misperceptions", *Journal of Economic Perspectives* 19(4). Read as Federal Reserve Bank of New York Staff Report no. 218 (September 2005): the user cost u = r_rf + ω − τ(r_m + ω) + δ − g + γ and the no-arbitrage price-to-rent multiple P/R = 1/u, printed page 7 (PDF page 9), unnumbered; the worked illustration (user cost 5.0 %, multiple 20) on printed pages 7 to 8 and the rate-cut case (4.6 %, 21.9) on printed page 8 (PDF page 10). The paper argues that price-to-rent compared with its own long-run mean can mislead when user costs change (printed page 7). The `housing_rent` anchor still uses the long-run mean; `housing_user_cost` and `equilibrium_price_to_rent` give the paper's 1/u multiple as a separate check and reproduce both printed cases.
 - Gold against CPI: Erb, C. B. and Harvey, C. R. (2013), "The Golden Dilemma", *Financial Analysts Journal* 69(4).
 - Real commodity price reversion: Cashin, P., McDermott, C. J. and Scott, A. (2002), "Booms and slumps in world commodity prices", *Journal of Development Economics* 69(1).
@@ -68,6 +76,27 @@ scenarios:
 
 An unknown input name, method or class fails the load.
 
+## Fees and tax
+
+An optional `costs` block gives the holder's own fee and tax (issue #45). They are caller inputs: this repository holds no fee schedule or tax rate.
+
+```yaml
+costs:
+  basis: "where the fee and tax rate come from"   # required unless synthetic: true
+  default: {fee_fraction_per_yr: 0.005, tax_rate_fraction: 0.25}
+  classes: {cash: {fee_fraction_per_yr: 0.0}}       # per-class overrides
+  inflation_fraction_per_yr: {base: 0.02, higher_inflation: 0.05, policy_normalised: 0.02}
+```
+
+For a gross real return r, with fee f (a fraction of assets each year), tax rate t on the nominal return, and inflation i:
+
+    g     = (1 + r) × (1 − f)
+    N     = g × (1 + i) − 1
+    N_tax = N × (1 − t) if N > 0, else N
+    r_net = (1 + N_tax) / (1 + i) − 1
+
+The tax falls on the whole nominal return each year, as if it were realised. Deferral of unrealised gains and relief on losses are not modelled. Because the tax falls on the nominal return, the same tax rate takes more of the real return when inflation is higher. Inflation by scenario is required only when a tax rate is above zero. With a `costs` block, each row adds `fee_fraction_per_yr`, `tax_rate_fraction` and `net_real_return_pct_per_yr`; Table 1 adds the base net return, and the first practice point gives the reduction in figures.
+
 ## Chart
 
 The chart has two panels, each with a single axis. The top panel shows the base real return in %/yr with the scenario whiskers. The bottom panel shows the price against its anchor in %, and cash has no bar because it has no price anchor. Colours come from the Okabe-Ito colour-blind-safe palette. The source note and the education-only statement are printed under the chart.
@@ -79,7 +108,8 @@ The chart has two panels, each with a single axis. The top panel shows the base 
 ## Continual improvement
 
 - [ ] Cited inputs for each class from the #43 tables once committed, with retrieval dates.
-- [ ] Read the remaining method papers (Campbell and Shiller 1998, Erb and Harvey 2013, Cashin, McDermott and Scott 2002, Grinold and Kroner 2002) and add equation and page locators.
+- [ ] Equation and page locators for Erb and Harvey (2013), Cashin, McDermott and Scott (2002) and Grinold and Kroner (2002); Campbell and Shiller (1998), Holston, Laubach and Williams and Himmelberg, Mayer and Sinai (working-paper versions) are done.
+- [ ] A cited source for the earnings yield against the real bond yield.
 - [ ] Decide whether the housing anchor moves from the long-run mean of rent-to-price to the user-cost multiple 1/u (Himmelberg, Mayer and Sinai 2005); the user-cost inputs then need cited sources.
 - [ ] Partial reversion (a fraction of the gap closed by year H) as a scenario input, once a published reversion speed is cited.
 - [ ] Equity growth from a cited long-run real earnings series instead of a caller input.

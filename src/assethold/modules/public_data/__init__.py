@@ -1,6 +1,12 @@
 """Free public data sources behind one provider interface (issue #42)."""
 
 from assethold.modules.public_data.providers import (
+    BLS_API_V1_URL,
+    FHFA_HPI_AT_US_CENSUS_URL,
+    BlsSeriesProvider,
+    FhfaHpiSeriesProvider,
+    parse_bls_json,
+    parse_fhfa_hpi_csv,
     FED_DDP_CSV_URL,
     H15_PACKAGES,
     FedH15SeriesProvider,
@@ -18,6 +24,12 @@ from assethold.modules.public_data.providers import (
 )
 
 __all__ = [
+    "BLS_API_V1_URL",
+    "FHFA_HPI_AT_US_CENSUS_URL",
+    "BlsSeriesProvider",
+    "FhfaHpiSeriesProvider",
+    "parse_bls_json",
+    "parse_fhfa_hpi_csv",
     "FED_DDP_CSV_URL",
     "H15_PACKAGES",
     "FedH15SeriesProvider",

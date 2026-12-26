@@ -165,6 +165,36 @@ def real_total_return_index(
     return deflate(nominal, cpi, base_date=str(nominal.index[0].date()))
 
 
+class SpecRoutedProvider:
+    """Send each series of one asset-class spec to the provider it names.
+
+    Each of ``price``, ``income`` and ``deflator`` in the spec may carry a
+    ``provider`` key (for example ``bls`` or ``fhfa``) naming an entry of
+    ``providers``. A series id the spec does not list is refused.
+    """
+
+    def __init__(self, spec: Mapping[str, Any], providers: Mapping[str, SeriesSource]):
+        self._route: dict[str, SeriesSource] = {}
+        for role in ("price", "income", "deflator"):
+            entry = spec.get(role)
+            if not entry:
+                continue
+            name = entry.get("provider")
+            if name not in providers:
+                raise ValueError(
+                    f"{role} series {entry.get('series_id')!r} names provider {name!r}; "
+                    f"known: {sorted(providers)}"
+                )
+            self._route[entry["series_id"]] = providers[name]
+
+    def get_series(
+        self, series_id: str, start: str | None = None, end: str | None = None
+    ) -> pd.Series:
+        if series_id not in self._route:
+            raise KeyError(f"series {series_id!r} is not in this spec")
+        return self._route[series_id].get_series(series_id, start, end)
+
+
 def _fail(msg: str) -> None:
     raise ValueError(f"sidecar: {msg}")
 
