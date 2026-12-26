@@ -485,3 +485,26 @@ def test_build_asset_class_monthly_refuses_two_cpi_values_in_a_month():
         rv.build_asset_class(
             _bill_spec(), provider, retrieval_date="2026-12-26", annual=False
         )
+
+
+def test_build_asset_class_monthly_refuses_missing_price_month():
+    # A gap in a monthly level price is an error, as in the annual build,
+    # never a silent chain across the month (which would also drop its income).
+    idx = pd.date_range("2000-01-01", periods=3, freq="MS")
+    provider = _FixtureProvider(
+        {
+            "PX": pd.Series([100.0, float("nan"), 100.0], index=idx),
+            "INC": pd.Series([1.0, 1.0, 1.0], index=idx),
+            "CPI": pd.Series([100.0, 100.0, 100.0], index=idx),
+        }
+    )
+    spec = {
+        "asset_class": "synthetic_equity",
+        "price": {"series_id": "PX", "source": "fixture", "url": "https://example.org/px"},
+        "income": {"series_id": "INC", "source": "fixture", "url": "https://example.org/inc"},
+        "deflator": {"series_id": "CPI", "source": "fixture", "url": "https://example.org/cpi"},
+        "units": "real total-return index, base 100",
+        "licence": "synthetic",
+    }
+    with pytest.raises(ValueError, match="price has missing values"):
+        rv.build_asset_class(spec, provider, retrieval_date="2026-12-26", annual=False)
