@@ -54,6 +54,10 @@ nav:
   - Guides:
       - Parcel measurement: guides/parcel-measurement.md
       - Land subdivision: guides/land-subdivision.md
+  - Data formats:
+      - Fidelity CSV exports: data-formats/fidelity-csv.md
+      - Market-data caches: data-formats/yfinance-cache.md
+      - daily_strategy.yaml: data-formats/daily-strategy-yaml.md
   - Standards:
       - Repository structure: standards/repo-structure.md
       - Print report generation: standards/print-report-generation.md
