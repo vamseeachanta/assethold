@@ -251,6 +251,7 @@ def simulate_paths(
     contribution_every_days: Optional[int] = None,
     dividend_yield: float = 0.0,
     dividend_every_days: int = 63,
+    window_days: Optional[int] = None,
 ) -> np.ndarray:
     """Simulate Monte Carlo value paths from historical daily returns.
 
@@ -286,6 +287,15 @@ def simulate_paths(
         Use only with price-only returns. Default 0.
     dividend_every_days:
         Steps between dividend payments (63, about quarterly, by default).
+    window_days:
+        Regime-aware sampling (#13). Each path first draws one contiguous
+        window of ``window_days`` finite observations, uniformly over the
+        history, and its model then uses that window only: ``"gbm"`` takes mu
+        and sigma from the window, ``"bootstrap"`` resamples inside it and
+        ``"block_bootstrap"`` draws its blocks inside it. A crash then reaches
+        only the paths whose window holds it, instead of every path. ``None``
+        (default) or a window as long as the history samples the whole
+        history. 756 trading days is the issue's 3-year window.
 
     Returns
     -------
@@ -306,10 +316,34 @@ def simulate_paths(
     if block_length is not None and model != "block_bootstrap":
         raise ValueError("block_length only applies to model 'block_bootstrap'")
     _check_cash_flows(contribution, contribution_every_days, dividend_yield, dividend_every_days)
+    window = _check_window(window_days, r.size)
 
     rng = np.random.default_rng(seed)
 
-    if model == "gbm":
+    if window is not None and model in ("gbm", "bootstrap", "block_bootstrap"):
+        if model == "block_bootstrap":
+            _check_block_length(block_length, r.size)
+            if int(block_length) > window:
+                raise ValueError(f"block_length {int(block_length)} exceeds window_days {window}")
+        # One window start per path; the model samples inside its window.
+        first = rng.integers(0, r.size - window + 1, size=n_paths)
+        if model == "gbm":
+            windows = np.lib.stride_tricks.sliding_window_view(np.log1p(r), window)[first]
+            mu = windows.mean(axis=1)
+            sigma = windows.std(axis=1, ddof=1) if window > 1 else np.zeros(n_paths)
+            step_growth = np.exp(rng.normal(mu[:, None], sigma[:, None],
+                                            size=(n_paths, horizon_days)))
+        elif model == "bootstrap":
+            offsets = rng.integers(0, window, size=(n_paths, horizon_days))
+            step_growth = 1.0 + r[first[:, None] + offsets]
+        else:
+            length = int(block_length)
+            n_blocks = -(-horizon_days // length)
+            starts = first[:, None] + rng.integers(0, window - length + 1,
+                                                   size=(n_paths, n_blocks))
+            index = (starts[:, :, None] + np.arange(length)).reshape(n_paths, -1)
+            step_growth = 1.0 + r[index[:, :horizon_days]]
+    elif model == "gbm":
         log_r = np.log1p(r)
         mu = float(np.mean(log_r))
         # ddof=1 for an unbiased sample std; with a single observation
@@ -321,15 +355,8 @@ def simulate_paths(
         sampled = rng.choice(r, size=(n_paths, horizon_days), replace=True)
         step_growth = 1.0 + sampled
     elif model == "block_bootstrap":
-        if block_length is None:
-            raise ValueError("block_length is required for model 'block_bootstrap'")
+        _check_block_length(block_length, r.size)
         block_length = int(block_length)
-        if block_length < 1:
-            raise ValueError("block_length must be >= 1")
-        if block_length > r.size:
-            raise ValueError(
-                f"block_length {block_length} exceeds the {r.size} historical observations"
-            )
         n_blocks = -(-horizon_days // block_length)  # ceiling division
         starts = rng.integers(0, r.size - block_length + 1, size=(n_paths, n_blocks))
         index = (starts[:, :, None] + np.arange(block_length)).reshape(n_paths, -1)
@@ -357,6 +384,33 @@ def simulate_paths(
     else:
         paths[:, 1:] = start_value * np.cumprod(step_growth, axis=1)
     return paths
+
+
+def _check_block_length(block_length: Optional[int], n_obs: int) -> None:
+    if block_length is None:
+        raise ValueError("block_length is required for model 'block_bootstrap'")
+    if int(block_length) < 1:
+        raise ValueError("block_length must be >= 1")
+    if int(block_length) > n_obs:
+        raise ValueError(
+            f"block_length {int(block_length)} exceeds the {n_obs} historical observations"
+        )
+
+
+def _check_window(window_days: Optional[int], n_obs: int) -> Optional[int]:
+    """Return the window length, or None when the whole history is sampled."""
+    if window_days is None:
+        return None
+    if isinstance(window_days, (bool, np.bool_)) or not isinstance(window_days,
+                                                                     (int, np.integer)):
+        raise ValueError(f"window_days must be an integer, got {window_days!r}")
+    window = int(window_days)
+    if window < 1:
+        raise ValueError("window_days must be >= 1")
+    if window > n_obs:
+        raise ValueError(f"window_days {window} exceeds the {n_obs} historical observations")
+    # A window as long as the history is the plain model, with the same draws.
+    return None if window == n_obs else window
 
 
 def _check_cash_flows(
@@ -396,6 +450,7 @@ def project_value(
     contribution_every_days: Optional[int] = None,
     dividend_yield: float = 0.0,
     dividend_every_days: int = 63,
+    window_days: Optional[int] = None,
 ) -> ProjectionResult:
     """Project future value with percentile bands over one horizon.
 
@@ -417,6 +472,7 @@ def project_value(
         contribution_every_days=contribution_every_days,
         dividend_yield=dividend_yield,
         dividend_every_days=dividend_every_days,
+        window_days=window_days,
     )
     n_payments = (
         horizon_days // int(contribution_every_days)
@@ -451,6 +507,7 @@ def project_value(
             "total_contributed": float(contribution) * n_payments,
             "dividend_yield": float(dividend_yield),
             "dividend_every_days": int(dividend_every_days),
+            "window_days": None if window_days is None else int(window_days),
         },
     )
 
@@ -468,6 +525,7 @@ def project_horizons(
     contribution_every_days: Optional[int] = None,
     dividend_yield: float = 0.0,
     dividend_every_days: int = 63,
+    window_days: Optional[int] = None,
 ) -> dict[str, ProjectionResult]:
     """Project across several named horizons (issue #28 outlook table).
 
@@ -490,6 +548,7 @@ def project_horizons(
             contribution_every_days=contribution_every_days,
             dividend_yield=dividend_yield,
             dividend_every_days=dividend_every_days,
+            window_days=window_days,
         )
     return out
 
