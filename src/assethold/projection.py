@@ -337,9 +337,9 @@ def simulate_paths(
 
     paths = np.empty((n_paths, horizon_days + 1), dtype=float)
     paths[:, 0] = start_value
-    if contribution > 0:
+    if contribution > 0 and contribution_every_days is not None:
         # V_t = V_{t-1} * g_t + c_t, stepped so each payment grows with its own path.
-        cash = np.where(np.arange(1, horizon_days + 1) % contribution_every_days == 0,
+        cash = np.where(np.arange(1, horizon_days + 1) % int(contribution_every_days) == 0,
                         float(contribution), 0.0)
         value = np.full(n_paths, float(start_value))
         for t in range(horizon_days):
@@ -409,7 +409,11 @@ def project_value(
         dividend_yield=dividend_yield,
         dividend_every_days=dividend_every_days,
     )
-    n_payments = horizon_days // contribution_every_days if contribution > 0 else 0
+    n_payments = (
+        horizon_days // int(contribution_every_days)
+        if contribution > 0 and contribution_every_days is not None
+        else 0
+    )
 
     # Percentile across paths at every step -> shape (len(pcts), steps).
     band_matrix = np.percentile(paths, pcts, axis=0)
