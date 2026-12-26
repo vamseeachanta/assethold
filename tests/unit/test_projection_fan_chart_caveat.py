@@ -14,6 +14,8 @@ from assethold.projection import (
     write_fan_chart,
 )
 
+pytestmark = pytest.mark.unit
+
 HELD = "Projection assumes current positions held unchanged"
 
 
@@ -22,13 +24,16 @@ def real_plotly():
     """The real plotly package in place of the conftest mocks, for one test."""
     import sys
 
-    saved = {k: v for k, v in sys.modules.items() if k == "plotly" or k.startswith("plotly.")}
+    def ours(name):
+        return name == "plotly" or name.startswith("plotly.")
+
+    saved = {k: v for k, v in sys.modules.items() if ours(k)}
     for name in saved:
         del sys.modules[name]
     try:
         yield pytest.importorskip("plotly.graph_objects")
     finally:
-        for name in [k for k in sys.modules if k == "plotly" or k.startswith("plotly.")]:
+        for name in [k for k in sys.modules if ours(k)]:
             del sys.modules[name]
         sys.modules.update(saved)
 
