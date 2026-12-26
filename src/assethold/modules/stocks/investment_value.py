@@ -76,7 +76,8 @@ class InvestmentValue:
         monthly_returns_df.columns.name = None
 
         month_order = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        monthly_returns_df = monthly_returns_df[month_order]
+        # A part year has no column for its missing months; they stay empty.
+        monthly_returns_df = monthly_returns_df.reindex(columns=month_order)
         monthly_returns_df = monthly_returns_df.reset_index()
 
         self.save_results_df(monthly_returns_df, 'multiple_investment.csv')
