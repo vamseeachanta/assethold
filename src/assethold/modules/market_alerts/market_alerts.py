@@ -9,7 +9,7 @@ cfg section ("market_alerts"):
     data:      {source: yfinance|fixture}
     positions: [{ticker, usd}, ...]
     signals:   {price_move_pct, fundamentals: {pe_max, div_yield_min}}
-    outputs:   {snapshot_csv, alerts_json}   # paths; the caller decides where
+    outputs:   {snapshot_csv, alerts_json, summary_json, report_html}   # paths; the caller decides where
 """
 from __future__ import annotations
 
@@ -108,16 +108,19 @@ class MarketAlertsWorkflow:
 
         # The verdict sits beside the first declared output; with no declared
         # output the run writes no files, so it writes no summary either.
+        # A declared report_html is written even when it is the only output.
         declared = [outputs[k] for k in ("snapshot_csv", "alerts_json") if k in outputs]
         summary_path = outputs.get("summary_json") or (
             str(Path(declared[0]).parent / "summary.json") if declared else None
         )
-        if summary_path:
+        if summary_path or outputs.get("report_html"):
             status, details = screen(alerts)
-            written.append(
-                write_summary(summary_path, screening_status=status, details=details)
-            )
-            report = _write_report(outputs, declared or [summary_path], portfolio, alerts, status, details,
+            if summary_path:
+                written.append(
+                    write_summary(summary_path, screening_status=status, details=details)
+                )
+            report = _write_report(outputs, declared or [summary_path or outputs["report_html"]],
+                                   portfolio, alerts, status, details,
                                    settings.get("data_as_of"))
             if report is not None:
                 written.append(report)
