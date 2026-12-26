@@ -392,7 +392,7 @@ def build_asset_class(
         cpi = cpi[cpi.index <= last]
         income = None if income is None else income[income.index <= last]
     else:
-        price = _check_series(price, "price").dropna()
+        price = _check_series(price, "price")
         cpi = _on_dates_of(cpi, price.index, "cpi")
         income = None if income is None else _on_dates_of(income, price.index, "income")
         last = min(s.index[-1] for s in (price, cpi, income) if s is not None and len(s))
