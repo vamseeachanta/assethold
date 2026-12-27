@@ -155,10 +155,10 @@ class TestPlotHelpers:
 def test_breakout_trend_analysis_builds_seven_rows_and_saves_one_plot(analysis, rising, monkeypatch, tmp_path):
     saved = []
     monkeypatch.setattr(sa_module.plt, "savefig", lambda path, dpi: saved.append((path, dpi)))
-    # plot_breakout_trend writes its CSV to a fixed path relative to the working directory.
-    csv_dir = tmp_path / "tests/modules/stocks/analysis/breakout/results/Data"
-    csv_dir.mkdir(parents=True)
+    # plot_breakout_trend writes its CSV under the run's result folder, in Data/ next to Plot/,
+    # and creates that folder; nothing is written under tests/ (#14).
     monkeypatch.chdir(tmp_path)
+    csv_dir = tmp_path / "results" / "Data"
     cfg = {"Analysis": {"file_name": "case.png", "result_folder": "results"}, "input": {"ticker": "SYNTH"}}
     _, trend = analysis.breakout_trend_analysis(cfg, rising.tail(250).reset_index(drop=True))
     assert trend["status"] is True
@@ -172,6 +172,7 @@ def test_breakout_trend_analysis_builds_seven_rows_and_saves_one_plot(analysis, 
         "Price within 25% of 52 wk high range [% value]",
     ]
     assert saved == [(os.path.join("results", "Plot", "case.png"), 800)]
+    assert not (tmp_path / "tests").exists()
     trend_csv = pd.read_csv(csv_dir / "breakout_trend_SYNTH.csv")
     assert len(trend_csv) == 250
     # The last row of a steady 400-day rise passes all seven checks.
