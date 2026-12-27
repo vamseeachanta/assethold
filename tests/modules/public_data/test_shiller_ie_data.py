@@ -1,19 +1,13 @@
 """Offline tests for the Shiller ``ie_data.xls`` reader (issue #43).
 
-The fixture ``fixtures/shiller_ie_data_data_sheet_excerpt.csv`` is NOT
-synthetic. It holds unedited cells of sheet ``Data`` of R. J. Shiller's
-``ie_data.xls`` (file last saved 4 Sep 2024, SHA-256
-59532175bd1b95cee294de96fe05856cfb109663e235b5c2e5a496b258ba00c3, the same
-file as ``tests/modules/asset_value/test_excess_cape_yield.py``), retrieved
-27 Dec 2026 from the download link on shillerdata.com:
-
-* sheet rows 1 to 8 (titles and the three-row header);
-* data rows 1871.01 to 1871.03, 1871.09 to 1871.11, 1990.01 and 2024.06 to
-  2024.09, and the closing note row;
-* columns A to G (Date, P, D, E, CPI, Date Fraction, Rate GS10).
-
-Excel holds the Date column as a number, so October is ``1871.1``. The
-1990.01 row (CPI 127.4, GS10 8.21) is also a row of the #44 test.
+The fixture ``fixtures/shiller_ie_data_data_sheet_synthetic.csv`` is SYNTHETIC.
+Its values are made up; only the layout follows sheet ``Data`` of R. J.
+Shiller's ``ie_data.xls`` (file last saved 4 Sep 2024, SHA-256
+59532175bd1b95cee294de96fe05856cfb109663e235b5c2e5a496b258ba00c3): the
+three-row header ending in ``Date, P, D, E, CPI, Fraction, Rate GS10`` in
+columns A to G, a numeric Date column in which October is ``1871.1``, blank
+dividend and earnings cells in the last months, and a closing note row. The
+workbook's reuse terms are not established, so no source value is committed.
 The leak scan refuses office documents, so the tests rebuild the sheet as a
 ``DataFrame`` read with ``header=None``. No test reaches the network.
 """
@@ -35,7 +29,7 @@ from assethold.modules.public_data import (
 )
 from assethold.modules.public_data import providers
 
-FIXTURE = Path(__file__).parent / "fixtures" / "shiller_ie_data_data_sheet_excerpt.csv"
+FIXTURE = Path(__file__).parent / "fixtures" / "shiller_ie_data_data_sheet_synthetic.csv"
 
 
 def _cell(text: str):
@@ -60,27 +54,27 @@ def test_price_series_dates_and_values():
     assert s.index[0] == pd.Timestamp("1871-01-01")
     assert s.index[-1] == pd.Timestamp("2024-09-01")
     assert len(s) == 11
-    assert s[pd.Timestamp("1990-01-01")] == 339.97
-    assert s[pd.Timestamp("2024-09-01")] == 5520.07
+    assert s[pd.Timestamp("1990-01-01")] == 300.0
+    assert s[pd.Timestamp("2024-09-01")] == 5030.0
     assert s.attrs["label"] == "S&P Comp. P"
 
 
 def test_october_is_stored_as_point_one():
     # 1871.1 is October 1871, not January; 1871.11 is November.
     s = parse_shiller_ie_data_sheet(_sheet(), "P")
-    assert s[pd.Timestamp("1871-10-01")] == 4.59
-    assert s[pd.Timestamp("1871-11-01")] == 4.64
+    assert s[pd.Timestamp("1871-10-01")] == 10.9
+    assert s[pd.Timestamp("1871-11-01")] == 11.0
     assert s.index.is_monotonic_increasing and s.index.is_unique
 
 
 def test_dividend_blank_months_are_nan_not_dropped():
     s = parse_shiller_ie_data_sheet(_sheet(), "D")
-    assert s[pd.Timestamp("2024-06-01")] == pytest.approx(71.97579960471046, abs=0)
+    assert s[pd.Timestamp("2024-06-01")] == pytest.approx(70.123456789, abs=0)
     assert math.isnan(s[pd.Timestamp("2024-07-01")])
     assert len(s) == 11
 
 
-@pytest.mark.parametrize("series_id,value", [("CPI", 127.4), ("GS10", 8.21), ("E", 22.49)])
+@pytest.mark.parametrize("series_id,value", [("CPI", 100.0), ("GS10", 8.0), ("E", 20.0)])
 def test_other_input_columns(series_id, value):
     s = parse_shiller_ie_data_sheet(_sheet(), series_id)
     assert s[pd.Timestamp("1990-01-01")] == value
