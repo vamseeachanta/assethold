@@ -12,9 +12,10 @@ Comparator: ``ie_data.xls`` (file last saved 4 Sep 2024, SHA-256
 ``Data``, column J "Real Total Return Price". Over all 1 841 month pairs with
 a dividend (1871-02 to 2024-06), ``J_t / J_(t-1)`` equals
 ``(P_t + D_t / 12) / P_(t-1) * CPI_(t-1) / CPI_t`` to 5.1e-16; using
-``D_(t-1)`` in place of ``D_t`` misses by up to 1.1e-3. The three pairs below
-pin that from columns A (date), B (P), C (D), E (CPI) and J; in each pair
-``D`` changes, so the two readings differ.
+``D_(t-1)`` in place of ``D_t`` misses by up to 1.1e-3. That comparison runs
+in ``test_whole_sheet_matches_column_j`` (``live_data``); no workbook value is
+committed here, because its reuse terms are not established. The offline
+cases are SYNTHETIC.
 """
 
 from __future__ import annotations
@@ -25,22 +26,6 @@ import pandas as pd
 import pytest
 
 from assethold.modules.asset_classes import real_value as rv
-
-# (date, sheet row, P col B, D col C, CPI col E, Real Total Return Price col J)
-SHILLER_PAIRS = [
-    (
-        ("1990.01", 1437, 339.97, 11.14, 127.4, 280537.5738852524),
-        ("1990.02", 1438, 330.45, 11.23, 128.0, 272172.2468020467),
-    ),
-    (
-        ("2008.10", 1662, 968.8, 28.696666666666665, 216.573, 692805.1632656127),
-        ("2008.11", 1663, 883.04, 28.543333333333333, 212.425, 645541.7236887901),
-    ),
-    (
-        ("2020.03", 1799, 2652.3936363636367, 59.58060358638012, 258.115, 2015128.3161948544),
-        ("2020.04", 1800, 2761.975238095238, 59.61373572425342, 256.389, 2116307.6606503506),
-    ),
-]
 
 
 def _month(label: str) -> pd.Timestamp:
@@ -53,15 +38,25 @@ def _monthly(values, start="2000-01-01"):
     return pd.Series(values, index=idx, dtype=float)
 
 
-@pytest.mark.parametrize("prev,cur", SHILLER_PAIRS)
-def test_real_equity_index_matches_shiller_column_j(prev, cur):
-    idx = [_month(prev[0]), _month(cur[0])]
-    price = pd.Series([prev[2], cur[2]], index=idx)
-    dividend = pd.Series([prev[3], cur[3]], index=idx)
-    cpi = pd.Series([prev[4], cur[4]], index=idx)
-    nominal = rv.equity_total_return_index(price, dividend)
-    real = rv.deflate(nominal, cpi)
-    assert real.iloc[1] / real.iloc[0] == pytest.approx(cur[5] / prev[5], rel=1e-14)
+def test_real_index_uses_the_dividend_of_the_same_month():
+    # SYNTHETIC. D changes from 12 to 24, so D_t and D_(t-1) give different ratios:
+    # (102 + 24/12) / 100 * 100/101 = 1.04 / 1.01, not (102 + 12/12) / 100 / 1.01.
+    idx = [_month("2000.01"), _month("2000.02")]
+    price = pd.Series([100.0, 102.0], index=idx)
+    dividend = pd.Series([12.0, 24.0], index=idx)
+    cpi = pd.Series([100.0, 101.0], index=idx)
+    real = rv.deflate(rv.equity_total_return_index(price, dividend), cpi)
+    assert real.iloc[1] / real.iloc[0] == pytest.approx(1.04 / 1.01, rel=1e-14)
+
+
+def test_missing_calendar_month_is_refused():
+    # SYNTHETIC. January and March without February would chain two months of
+    # price change with one month of dividend.
+    idx = pd.to_datetime(["2000-01-01", "2000-03-01"])
+    price = pd.Series([100.0, 100.0], index=idx)
+    dividend = pd.Series([12.0, 12.0], index=idx)
+    with pytest.raises(ValueError, match="month"):
+        rv.equity_total_return_index(price, dividend)
 
 
 def test_hand_case_month_earns_one_twelfth_of_the_annual_rate():
