@@ -24,6 +24,7 @@ workflows:
     outputs:
       - examples/workflows/options/outputs/opportunities.csv
       - examples/workflows/options/outputs/summary.json
+      - examples/workflows/options/outputs/report.html
     test: uv run python -m assethold examples/workflows/options/input.yml
     runtime: uv-python
   - id: property-valuation-offline

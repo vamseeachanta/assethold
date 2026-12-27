@@ -6,11 +6,13 @@ from pathlib import Path
 import pandas as pd
 
 from assethold.modules.workflow_io import (
+    current_input_file,
     output_path,
     record_outputs,
     section,
     write_summary,
 )
+from assethold.modules.workflow_report import write_html_report
 from assethold.options.covered_call import (
     build_covered_call_table,
     filter_option_chain,
@@ -64,8 +66,20 @@ class OptionsWorkflow:
         table.to_csv(output_file, index=False, lineterminator="\n")
 
         status, details = screen(table)
-        summary_path = outputs.get("summary_json") or str(
-            Path(outputs["opportunities_csv"]).parent / "summary.json"
-        )
+        out_dir = Path(outputs["opportunities_csv"]).parent
+        summary_path = outputs.get("summary_json") or str(out_dir / "summary.json")
         summary_file = write_summary(summary_path, screening_status=status, details=details)
-        return record_outputs(cfg, "options", [output_file, summary_file])
+        written = [output_file, summary_file]
+        source = current_input_file()
+        if source is not None:  # no input file on the embed path: no report
+            html_path = outputs.get("report_html") or str(out_dir / "report.html")
+            written.append(write_html_report(
+                html_path,
+                title="Covered-call opportunities",
+                screening_status=status,
+                tables={"Opportunities": table},
+                input_file=source,
+                details=details,
+                data_as_of=settings.get("data_as_of"),
+            ))
+        return record_outputs(cfg, "options", written)

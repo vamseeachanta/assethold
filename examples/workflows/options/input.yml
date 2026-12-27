@@ -17,3 +17,4 @@ options:
   outputs:
     opportunities_csv: examples/workflows/options/outputs/opportunities.csv
     summary_json: examples/workflows/options/outputs/summary.json
+    report_html: examples/workflows/options/outputs/report.html
