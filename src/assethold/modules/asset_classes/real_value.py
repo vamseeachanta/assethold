@@ -282,7 +282,8 @@ def equity_total_return_index(
     The index ends at the last month with a dividend: Shiller's column J runs
     on price alone over the blank recent months, which would report a price
     return as a total return. A dividend missing between two months that have
-    one, a negative rate, or a dividend dated where no price is, is refused.
+    one, a negative rate, a dividend dated where no price is, or a missing or
+    repeated calendar month, is refused.
     """
     price = _check_series(price, "price")
     div = _check_series(dividend_annual_rate, "dividend_annual_rate")
@@ -306,6 +307,15 @@ def equity_total_return_index(
         )
     if (div < 0).any():
         raise ValueError("dividend_annual_rate has a negative value")
+    months = price.index.to_period("M")
+    full = pd.period_range(months[0], months[-1], freq="M")
+    if months.has_duplicates or len(full) != len(months):
+        missing = full.difference(months)
+        where = f", first missing {missing[0]}" if len(missing) else ""
+        raise ValueError(
+            "price must hold one value in each calendar month; a monthly dividend "
+            f"cannot be chained over a gap{where}"
+        )
     return chain_total_return_index(price, income=div / 12.0, base=base)
 
 
