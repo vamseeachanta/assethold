@@ -421,8 +421,10 @@ class StockAnalysis():
         import datetime
 
         description = 'Price 30% Above 52 wk low [% above]'
-        fiftyTwoWeekLow = daily_data[daily_data['Date'] > datetime.datetime.now(
-            pytz.timezone('America/New_York')) + datetime.timedelta(days=-365)].Close.min()
+        # Naive cutoff, as in the check_if_* methods: router strips the time zone from Date.
+        cutoff = (datetime.datetime.now(pytz.timezone('America/New_York')) +
+                  datetime.timedelta(days=-365)).replace(tzinfo=None)
+        fiftyTwoWeekLow = daily_data[daily_data['Date'] > cutoff].Close.min()
 
         # iterate through each index
         if idx < len(daily_data):
@@ -441,8 +443,10 @@ class StockAnalysis():
         import datetime
 
         description = 'Price within 25% of 52 wk high range [% value]'
-        fiftyTwoWeekHigh = daily_data[daily_data['Date'] > datetime.datetime.now(
-            pytz.timezone('America/New_York')) + datetime.timedelta(days=-365)].Close.max()
+        # Naive cutoff, as in the check_if_* methods: router strips the time zone from Date.
+        cutoff = (datetime.datetime.now(pytz.timezone('America/New_York')) +
+                  datetime.timedelta(days=-365)).replace(tzinfo=None)
+        fiftyTwoWeekHigh = daily_data[daily_data['Date'] > cutoff].Close.max()
 
         # iterate through each index
         if idx < len(daily_data):
