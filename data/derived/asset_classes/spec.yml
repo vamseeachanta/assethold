@@ -74,3 +74,45 @@ asset_classes:
         the agency's own terms page was not read
     units: real total-return index of rolled 3-month bills, base 100 at the first year, money of the first year
     licence: see the price and deflator entries
+  - asset_class: us_long_government_bonds
+    description: >-
+      US long government bonds, a 10-year Treasury bought at par each year-end
+      at the Federal Reserve H.15 10-year constant-maturity yield and repriced
+      a year later at the new yield, maturity held at 10 years, deflated by
+      BLS CPI-U
+    price:
+      series_id: RIFLGFCY10_N.B
+      kind: par_bond_yield
+      provider: fedh15
+      source: >-
+        Federal Reserve Board H.15, market yield on US Treasury securities at
+        10-year constant maturity, quoted on investment basis, daily, percent
+        per year (from 2 Jan 1962, docs/data_sources.md Table 1)
+      url: https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn
+      licence: >-
+        public domain unless otherwise indicated, per the Board's disclaimer
+        (https://www.federalreserve.gov/disclaimer.htm, read 26 Dec 2026);
+        cite the Board as the source
+    income: null
+    income_note: >-
+      the coupon is the previous year-end yield and is carried in the index;
+      no separate income series. Method: A. Damodaran, Historical Returns on
+      Stocks, Bonds and Bills, histretSP.xls (January 2026 update), sheet
+      "Explanations and FAQ", row "US T.Bond"
+      (https://pages.stern.nyu.edu/~adamodar/pc/datasets/histretSP.xls, read
+      27 Dec 2026). Approximation: annual coupons, no roll-down to a 9-year
+      bond, the last quote of the year taken as the year-end yield. The
+      sheet's own yield column is not the last H.15 quote in 50 of the 64
+      years 1962 to 2025 (in 37 years it equals the December mean of the
+      daily quotes), so this index does not reproduce its return column; the
+      method is checked on the sheet's yields in the tests
+    deflator:
+      series_id: CUUR0000SA0
+      provider: bls
+      source: BLS CPI-U, US city average, all items, not seasonally adjusted (1982-84 = 100), Public Data API v1
+      url: https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SA0
+      licence: >-
+        public domain in the US: work of a US Government agency (17 U.S.C. 105);
+        the agency's own terms page was not read
+    units: real total-return index of a constant-maturity 10-year Treasury, base 100 at the first year, money of the first year
+    licence: see the price and deflator entries
