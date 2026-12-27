@@ -605,7 +605,8 @@ def simulate_portfolio_paths(
 
     ``window_days`` is the regime-aware sampling of :func:`simulate_paths`
     for several symbols: each path first draws one contiguous window of
-    ``window_days`` common dated rows, uniformly over the history, and takes
+    ``window_days`` consecutive common dates (rows sorted by date),
+    uniformly over the history, and takes
     ``mu`` and ``S`` from that window only. The window is shared across the
     symbols, so a crash reaches every symbol of the paths whose window holds
     it, and none of the others. A one-row window has ``S = 0``. ``None``
@@ -630,7 +631,8 @@ def simulate_portfolio_paths(
     if not returns_by_symbol:
         raise ValueError("returns_by_symbol must be non-empty")
 
-    frame = pd.DataFrame(dict(returns_by_symbol)).dropna()
+    # Date order, so a window holds consecutive dates whatever the input row order.
+    frame = pd.DataFrame(dict(returns_by_symbol)).dropna().sort_index()
     if len(frame) < min_observations:
         raise ValueError(
             f"{len(frame)} common dated observations across "

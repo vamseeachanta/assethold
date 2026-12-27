@@ -91,3 +91,16 @@ def test_project_portfolio_value_passes_the_window(two_symbols):
                                       window_days=60)
     assert np.allclose(result.sample_paths, direct["paths"][:50])
     assert result.meta["window_days"] == 60
+
+
+def test_window_takes_consecutive_dates_on_a_shuffled_index(two_symbols):
+    # Comparator: the same history in date order. A window is consecutive
+    # dates, so the input row order must not change the paths.
+    order = np.random.default_rng(5).permutation(120)
+    shuffled = {sym: s.iloc[order] for sym, s in two_symbols.items()}
+    assert not shuffled["AAA"].index.is_monotonic_increasing
+    kw = dict(horizon_days=6, n_paths=40, seed=9, window_days=20)
+    a = simulate_portfolio_paths(shuffled, **kw)
+    b = simulate_portfolio_paths(two_symbols, **kw)
+    assert np.array_equal(a["window_first"], b["window_first"])
+    assert np.allclose(a["paths"], b["paths"], rtol=1e-12)
