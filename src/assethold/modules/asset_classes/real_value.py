@@ -12,6 +12,16 @@ Method
   month. This is a stated approximation, not a published method: it ignores
   the bill's price change between purchase and maturity and the day count of
   the quote.
+* Long government bonds from a constant-maturity yield (``price.kind:
+  par_bond_yield``, annual builds only): Damodaran's method (histretSP.xls,
+  January 2026, sheets "Explanations and FAQ", row "US T.Bond", and "T. Bond
+  yield & return"). A 10-year bond bought at par at the previous year-end
+  yield ``y_(t-1)`` is repriced at the year-end yield ``y_t`` with the
+  maturity held at 10 years: ``r_t = c + P(c, y_t, n) / 100 - 1`` with
+  ``c = y_(t-1)/100`` and ``P`` the price of an annual-coupon bond of ``n``
+  years per 100 of face. Annual coupons reproduce the sheet's printed returns
+  to 1e-15. The roll-down to a 9-year bond and the coupon frequency of real
+  Treasury notes (semi-annual) are not modelled.
 * Deflation: ``real_t = nominal_t * CPI_base / CPI_t``. The base is the last
   date unless one is named. A date without a CPI value is an error, never an
   interpolation.
@@ -167,6 +177,67 @@ def bill_index_from_yields(yields_pct: pd.Series, base: float = 100.0) -> pd.Ser
         return pd.Series([base], index=month_end)
     returns = pd.Series(by_month.to_numpy()[:-1] / 1200.0, index=month_end[1:])
     return chain_returns(returns, base=base, base_date=str(month_end[0].date()))
+
+
+def par_bond_return(
+    prev_yield_pct: float, yield_pct: float, maturity_years: int = 10
+) -> float:
+    """One-year return of a par bond repriced at the new yield, maturity held.
+
+    The bond pays an annual coupon of ``prev_yield_pct`` percent (it was
+    bought at par at that yield) and has ``maturity_years`` annual periods
+    left when repriced at ``yield_pct``. The return is the coupon plus the
+    price change per 100 of face (Damodaran, histretSP.xls, January 2026).
+    """
+    n = int(maturity_years)
+    if n != maturity_years or n < 1:
+        raise ValueError(f"maturity_years must be a whole number of years >= 1, not {maturity_years!r}")
+    c = float(prev_yield_pct) / 100.0
+    y = float(yield_pct) / 100.0
+    if not (math.isfinite(c) and math.isfinite(y)) or y <= -1.0:
+        raise ValueError("yields must be finite and above -100 %")
+    disc = (1.0 + y) ** -n
+    annuity = n if y == 0.0 else (1.0 - disc) / y
+    price = c * annuity + disc
+    return c + price - 1.0
+
+
+def bond_index_from_yields(
+    yields_pct: pd.Series, maturity_years: int = 10, base: float = 100.0
+) -> pd.Series:
+    """Year-end level of a constant-maturity par bond index from quoted yields.
+
+    ``yields_pct`` is a dated yield in percent per year (daily or monthly;
+    missing values are dropped). The last valid quote of each calendar year
+    is its year-end yield, and year ``t`` earns
+    ``par_bond_return(y_(t-1), y_t, maturity_years)``. The index is ``base``
+    at the end of the first year. The last year of yields gets no point: its
+    end is not known to have passed. A year with no valid yield is an error,
+    never an interpolation.
+    """
+    y = _check_series(yields_pct, "yields_pct").dropna()
+    if y.empty:
+        raise ValueError("yields_pct has no valid value")
+    by_year = y.groupby(y.index.year).last()
+    full = range(int(by_year.index[0]), int(by_year.index[-1]) + 1)
+    missing = [yr for yr in full if yr not in by_year.index]
+    if missing:
+        raise ValueError(
+            f"no yield in {len(missing)} year(s), first {missing[0]}; a gap is not interpolated"
+        )
+    if len(by_year) < 2:
+        raise ValueError("yields_pct needs yields in at least two years")
+    # Drop the last year: a yield observed in year t+1 shows that t ended.
+    by_year = by_year.iloc[:-1]
+    year_end = pd.to_datetime([f"{yr}-12-31" for yr in by_year.index])
+    if len(by_year) == 1:
+        return pd.Series([base], index=year_end)
+    vals = by_year.to_numpy()
+    returns = pd.Series(
+        [par_bond_return(a, b, maturity_years) for a, b in zip(vals[:-1], vals[1:])],
+        index=year_end[1:],
+    )
+    return chain_returns(returns, base=base, base_date=str(year_end[0].date()))
 
 
 def chain_total_return_index(
@@ -363,14 +434,20 @@ def build_asset_class(
     """
     licence = str(spec.get("licence", ""))
     kind = spec["price"].get("kind", "level")
-    if kind not in ("level", "yield"):
-        raise ValueError(f"price kind must be 'level' or 'yield', not {kind!r}")
+    if kind not in ("level", "yield", "par_bond_yield"):
+        raise ValueError(
+            f"price kind must be 'level', 'yield' or 'par_bond_yield', not {kind!r}"
+        )
+    if kind == "par_bond_yield" and not annual:
+        raise ValueError("a par_bond_yield price builds annual tables only (year-end repricing)")
     income_spec = spec.get("income")
-    if kind == "yield" and income_spec:
+    if kind != "level" and income_spec:
         raise ValueError("a yield price carries its own income; give no income series")
     price = provider.get_series(spec["price"]["series_id"], start, end)
     if kind == "yield":
         price = bill_index_from_yields(price)
+    elif kind == "par_bond_yield":
+        price = bond_index_from_yields(price)
     income = (
         provider.get_series(income_spec["series_id"], start, end)
         if income_spec
@@ -417,7 +494,15 @@ def build_asset_class(
                 " yield of the previous month (approximation: no price change, no"
                 " day count); then "
                 if kind == "yield"
-                else ""
+                else (
+                    "bond yield to returns r_t = c + P(c, y_t, 10)/100 - 1, c = y_(t-1)/100,"
+                    " a 10-year annual-coupon par bond bought at the previous year-end"
+                    " yield and repriced at the year-end yield, maturity held at 10"
+                    " years (Damodaran, histretSP.xls, January 2026; no roll-down,"
+                    " annual coupons); then "
+                    if kind == "par_bond_yield"
+                    else ""
+                )
             )
             + "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "
             "real_t = nominal_t * CPI_base / CPI_t, base = first date"
@@ -430,7 +515,7 @@ def build_asset_class(
                 " price date, ending at the last month every input has"
             )
         ),
-        "income_included": bool(income_spec) or kind == "yield",
+        "income_included": bool(income_spec) or kind != "level",
         "income_note": spec.get("income_note", ""),
         "deflator": {k: spec["deflator"][k] for k in ("series_id", "source", "url")},
         "series": series,

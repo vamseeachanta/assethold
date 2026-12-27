@@ -246,8 +246,12 @@ def test_committed_spec_builds_with_fixture_provider():
         if entry.get("income"):
             ids.append(entry["income"]["series_id"])
         data = {i: _annual([1.0, 2.0, 3.0]) for i in ids}
-        if entry["price"].get("kind") == "yield":
-            data[entry["price"]["series_id"]] = _daily("2000-12-01", "2004-01-30", 5.0)
+        kind = entry["price"].get("kind")
+        if kind in ("yield", "par_bond_yield"):
+            # A bill index starts at the first month end (December 2000, not a
+            # complete year); a bond index at the first year end.
+            first = "2000-12-01" if kind == "yield" else "2001-12-03"
+            data[entry["price"]["series_id"]] = _daily(first, "2004-01-30", 5.0)
             data[entry["deflator"]["series_id"]] = pd.Series(
                 1.0, index=pd.date_range("2000-01-31", periods=48, freq="ME")
             )
@@ -508,3 +512,120 @@ def test_build_asset_class_monthly_refuses_missing_price_month():
     }
     with pytest.raises(ValueError, match="price has missing values"):
         rv.build_asset_class(spec, provider, retrieval_date="2026-12-26", annual=False)
+
+
+# --- Long government bonds from a constant-maturity yield (issue #43) --------
+# Method and check values: A. Damodaran, "Historical Returns on Stocks, Bonds
+# and Bills" (histretSP.xls, January 2026 update), sheet "T. Bond yield &
+# return", columns "T.Bond rate" and "Return on bond", and the sheet
+# "Explanations and FAQ", row "US T.Bond". Year-end 10-year yields in
+# percent: 1927 3.17, 1928 3.45; 2021 1.51, 2022 3.88; 2023 3.88, 2024 4.58,
+# 2025 4.18.
+
+
+@pytest.mark.parametrize(
+    "prev, new, printed",
+    [
+        (3.17, 3.45, 0.008354708589799302),  # 1928
+        (1.51, 3.88, -0.1782817153825067),  # 2022
+        (3.88, 3.88, 0.0388),  # 2023: unchanged yield earns the coupon
+        (3.88, 4.58, -0.016371801436629807),  # 2024
+        (4.58, 4.18, 0.07795480870767396),  # 2025
+    ],
+)
+def test_par_bond_return_matches_damodaran_rows(prev, new, printed):
+    assert rv.par_bond_return(prev, new) == pytest.approx(printed, abs=1e-12)
+
+
+def test_par_bond_return_by_hand_two_year_bond():
+    # A 2-year 10 % annual-coupon bond at par, repriced at 20 %:
+    # P = 10/1.2 + 110/1.44 = 84.722...; return = 0.10 + (84.722 - 100)/100.
+    assert rv.par_bond_return(10.0, 20.0, maturity_years=2) == pytest.approx(
+        0.10 + (10 / 1.2 + 110 / 1.44 - 100) / 100, abs=1e-15
+    )
+
+
+def test_par_bond_return_refuses_bad_maturity():
+    with pytest.raises(ValueError, match="maturity"):
+        rv.par_bond_return(4.0, 4.0, maturity_years=0)
+
+
+def test_bond_index_from_year_end_yields():
+    y = pd.Series(
+        [3.0, 3.88, 9.9, 3.88, 4.58, 4.18, 4.0],
+        index=pd.to_datetime(
+            [
+                "2022-06-30",
+                "2022-12-30",
+                "2023-06-30",
+                "2023-12-29",
+                "2024-12-31",
+                "2025-12-31",
+                "2026-03-31",
+            ]
+        ),
+    )
+    idx = rv.bond_index_from_yields(y)
+    # The last quote of each year sets its year-end yield; 2026 is in progress
+    # and gets no point.
+    assert list(idx.index) == pd.to_datetime(
+        ["2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"]
+    ).tolist()
+    expected = 100.0 * (1 + 0.0388) * (1 - 0.016371801436629807)
+    expected *= 1 + 0.07795480870767396
+    assert idx.iloc[-1] == pytest.approx(expected, rel=1e-12)
+    assert idx.iloc[0] == pytest.approx(100.0)
+
+
+def test_bond_index_refuses_year_without_yield():
+    y = pd.Series([4.0, 4.0, 4.0], index=pd.to_datetime(["2000-12-29", "2002-12-31", "2003-01-02"]))
+    with pytest.raises(ValueError, match="2001"):
+        rv.bond_index_from_yields(y)
+
+
+def _bond_spec():
+    spec = _bill_spec(asset_class="synthetic_bond")
+    spec["price"]["kind"] = "par_bond_yield"
+    return spec
+
+
+def test_build_asset_class_from_bond_yield():
+    provider = _FixtureProvider(
+        {
+            "BILL": _daily("1999-01-04", "2002-03-29", 5.0),
+            "CPI": pd.Series(
+                [100.0] * 12 + [110.0] * 12 + [121.0] * 12 + [130.0] * 12,
+                index=pd.date_range("1999-01-31", periods=48, freq="ME"),
+            ),
+        }
+    )
+    table, sidecar = rv.build_asset_class(_bond_spec(), provider, retrieval_date="2026-12-27")
+    # Year-end points 1999, 2000, 2001; 2002 is in progress. A constant 5 %
+    # yield earns the 5 % coupon each year.
+    assert [d.year for d in table.index] == [1999, 2000, 2001]
+    assert table["nominal_index"].tolist() == pytest.approx([100.0, 105.0, 110.25])
+    assert table["real_index"].tolist() == pytest.approx([100.0, 105.0 / 1.1, 110.25 / 1.21])
+    assert sidecar["income_included"] is True
+    assert "Damodaran" in sidecar["method"]
+    rv.validate_sidecar(sidecar)
+
+
+def test_build_asset_class_refuses_monthly_bond_yield():
+    with pytest.raises(ValueError, match="annual"):
+        rv.build_asset_class(
+            _bond_spec(), _FixtureProvider({}), retrieval_date="2026-12-27", annual=False
+        )
+
+
+def test_committed_spec_lists_h15_ten_year_bond():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    spec = yaml.safe_load((root / "data/derived/asset_classes/spec.yml").read_text())
+    bond = {e["asset_class"]: e for e in spec["asset_classes"]}["us_long_government_bonds"]
+    assert bond["price"]["provider"] == "fedh15"
+    assert bond["price"]["series_id"] == "RIFLGFCY10_N.B"
+    assert bond["price"]["kind"] == "par_bond_yield"
+    assert bond["income"] is None
