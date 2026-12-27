@@ -9,3 +9,5 @@ fundamentals:
   outputs:
     ranked_csv: examples/workflows/fundamentals/outputs/ranked.csv
     report_txt: examples/workflows/fundamentals/outputs/report.txt
+    summary_json: examples/workflows/fundamentals/outputs/summary.json
+    report_html: examples/workflows/fundamentals/outputs/report.html
