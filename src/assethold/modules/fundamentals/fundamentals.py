@@ -23,7 +23,7 @@ from assethold.modules.workflow_report import write_html_report
 SCORED_FIELDS = ("pe", "pb", "ev_ebitda")
 
 
-def _present(value) -> bool:
+def _present(value: object) -> bool:
     return value is not None and not pd.isna(value)
 
 
