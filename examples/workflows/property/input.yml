@@ -62,3 +62,5 @@ property:
   outputs:
     report_md: examples/workflows/property/outputs/valuation.md
     summary_json: examples/workflows/property/outputs/valuation.json
+    screening_json: examples/workflows/property/outputs/screening.json
+    report_html: examples/workflows/property/outputs/report.html

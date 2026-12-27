@@ -34,6 +34,8 @@ workflows:
     outputs:
       - examples/workflows/property/outputs/valuation.md
       - examples/workflows/property/outputs/valuation.json
+      - examples/workflows/property/outputs/screening.json
+      - examples/workflows/property/outputs/report.html
     test: uv run python -m assethold examples/workflows/property/input.yml
     runtime: uv-python
   - id: risk-metrics-offline
@@ -52,6 +54,8 @@ workflows:
     outputs:
       - examples/workflows/dividend-forecast/outputs/forecast.csv
       - examples/workflows/dividend-forecast/outputs/summary.json
+      - examples/workflows/dividend-forecast/outputs/screening.json
+      - examples/workflows/dividend-forecast/outputs/report.html
     test: uv run python -m assethold examples/workflows/dividend-forecast/input.yml
     runtime: uv-python
   - id: fundamentals-offline

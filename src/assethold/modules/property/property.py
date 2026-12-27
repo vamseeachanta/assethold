@@ -1,16 +1,40 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pandas as pd
+
 from assethold.modules.workflow_io import (
+    current_input_file,
     record_outputs,
     section,
     write_json,
+    write_summary,
     write_text,
 )
+from assethold.modules.workflow_report import write_html_report
 from assethold.property.market_data import ComparableSale, MarketDataResult
 from assethold.property.property_model import Property, PropertyType, ZoningClass
 from assethold.property.spatial_factors import FloodZone, SpatialFactors, TrafficLevel
 from assethold.property.valuation import ValuationEngine
 from assethold.property.valuation_report import ValuationReport
+
+
+def screen(estimated_value_mid: float, screening: dict | None = None) -> tuple[str, dict]:
+    """Return the screening verdict and its details for a valuation.
+
+    FLAG when ``screening.min_value`` is given and the mid estimate is below
+    it; otherwise PASS (plan on issue #29). No threshold is assumed.
+    """
+    screening = screening or {}
+    raw = screening.get("min_value")
+    min_value = None if raw is None else float(raw)
+    mid = float(estimated_value_mid)
+    reasons = []
+    if min_value is not None and mid < min_value:
+        reasons.append(f"estimated_value_mid below min_value {min_value}")
+    details = {"estimated_value_mid": mid, "min_value": min_value, "reasons": reasons}
+    return ("FLAG" if reasons else "PASS"), details
 
 
 class PropertyWorkflow:
@@ -33,7 +57,41 @@ class PropertyWorkflow:
 
         report_file = write_text(outputs["report_md"], markdown)
         summary_file = write_json(outputs["summary_json"], valuation)
-        return record_outputs(cfg, "property", [report_file, summary_file])
+
+        # The valuation keeps summary_json; the verdict goes to its own file (#29).
+        status, details = screen(valuation.estimated_value_mid, settings.get("screening"))
+        out_dir = Path(outputs["report_md"]).parent
+        screening_path = outputs.get("screening_json") or str(out_dir / "screening.json")
+        screening_file = write_summary(screening_path, screening_status=status, details=details)
+
+        written = [report_file, summary_file, screening_file]
+        source = current_input_file()
+        if source is not None:  # no input file on the embed path: no report
+            tables = {
+                "Valuation": pd.DataFrame([{
+                    "estimated_value_low": valuation.estimated_value_low,
+                    "estimated_value_mid": valuation.estimated_value_mid,
+                    "estimated_value_high": valuation.estimated_value_high,
+                    "base_value": valuation.base_value,
+                    "spatial_adjustment_pct": valuation.spatial_adjustment_pct,
+                    "confidence": valuation.confidence,
+                    "data_source": valuation.data_source,
+                }]),
+                "Spatial factor scores": pd.DataFrame(
+                    [{"factor": k, "score": v} for k, v in valuation.factor_scores.items()]
+                ),
+            }
+            written.append(write_html_report(
+                outputs.get("report_html") or str(out_dir / "report.html"),
+                title="Property valuation screen",
+                screening_status=status,
+                tables=tables,
+                input_file=source,
+                details=details,
+                data_as_of=settings.get("data_as_of"),
+            ))
+
+        return record_outputs(cfg, "property", written)
 
     def _property(self, data: dict) -> Property:
         zoning = data.get("zoning")
