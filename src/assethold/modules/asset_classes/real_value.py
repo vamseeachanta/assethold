@@ -519,13 +519,11 @@ def build_asset_class(
     if income_kind == "annual_rate":
         # A dividend at an annual rate (Shiller's D) is reinvested monthly:
         # the price becomes the monthly total-return index and carries it.
+        # The dividend is taken in the calendar month of each price date (a
+        # provider may date months on the 1st, another at month end);
+        # equity_total_return_index refuses a missing or repeated month.
         price = _check_series(price, "price").dropna()
-        months = price.index.to_period("M")
-        full = pd.period_range(months[0], months[-1], freq="M")
-        if months.has_duplicates or len(full) != len(months):
-            raise ValueError(
-                "an annual_rate income needs a monthly price, one value in each month"
-            )
+        income = _on_dates_of(income, price.index, "income")
         price = equity_total_return_index(price, income)
         income = None
     if annual:

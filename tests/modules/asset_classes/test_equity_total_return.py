@@ -230,3 +230,14 @@ def test_committed_spec_routes_us_equities_to_shiller():
     assert (eq["income"]["provider"], eq["income"]["series_id"]) == ("shiller", "D")
     assert eq["income"]["kind"] == "annual_rate"
     assert (eq["deflator"]["provider"], eq["deflator"]["series_id"]) == ("shiller", "CPI")
+
+
+def test_build_aligns_month_start_dividends_to_month_end_prices():
+    # SYNTHETIC. Price dated at month end, D and CPI at month start: same months.
+    data = _equity_data()
+    data["P"].index = data["P"].index + pd.offsets.MonthEnd(0)
+    table, _ = rv.build_asset_class(
+        _equity_spec(), _FixtureProvider(data), retrieval_date="2026-12-27", annual=False
+    )
+    assert table["nominal_index"].iloc[1] == pytest.approx(102.0, abs=1e-12)
+    assert len(table) == 36
