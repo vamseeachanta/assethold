@@ -58,6 +58,8 @@ workflows:
     outputs:
       - examples/workflows/fundamentals/outputs/ranked.csv
       - examples/workflows/fundamentals/outputs/report.txt
+      - examples/workflows/fundamentals/outputs/summary.json
+      - examples/workflows/fundamentals/outputs/report.html
     test: uv run python -m assethold examples/workflows/fundamentals/input.yml
     runtime: uv-python
   - id: market-alerts-offline
