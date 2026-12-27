@@ -22,6 +22,10 @@ Method
   years per 100 of face. Annual coupons reproduce the sheet's printed returns
   to 1e-15. The roll-down to a 9-year bond and the coupon frequency of real
   Treasury notes (semi-annual) are not modelled.
+* US equities with dividends from an annual dividend rate (Shiller's
+  ``ie_data.xls`` column ``D``, four-quarter totals interpolated to months):
+  month ``t`` earns ``D_t / 12``. Deflated by CPI this reproduces the sheet's
+  column J ratios to 5.1e-16 (``equity_total_return_index``).
 * Deflation: ``real_t = nominal_t * CPI_base / CPI_t``. The base is the last
   date unless one is named. A date without a CPI value is an error, never an
   interpolation.
@@ -260,6 +264,59 @@ def chain_total_return_index(
     gross = (price + inc) / price.shift(1)
     gross.iloc[0] = 1.0
     return base * gross.cumprod()
+
+
+def equity_total_return_index(
+    price: pd.Series, dividend_annual_rate: pd.Series, base: float = 100.0
+) -> pd.Series:
+    """Monthly equity total-return index from a price and an annual dividend rate.
+
+    ``dividend_annual_rate`` is a dividend per share at an annual rate, such as
+    column ``D`` of Shiller's ``ie_data.xls``: four-quarter totals since 1926
+    interpolated linearly to months, and annual Cowles data interpolated
+    before 1926 (shillerdata.com, read 27 Dec 2026). Month ``t`` earns
+    ``D_t / 12``, so ``I_t = I_(t-1) * (P_t + D_t / 12) / P_(t-1)``. Deflated by
+    CPI, this reproduces Shiller's column J "Real Total Return Price" ratios
+    to 5.1e-16 over every month pair with a dividend (1871-02 to 2024-06).
+
+    The index ends at the last month with a dividend: Shiller's column J runs
+    on price alone over the blank recent months, which would report a price
+    return as a total return. A dividend missing between two months that have
+    one, a negative rate, a dividend dated where no price is, or a missing or
+    repeated calendar month, is refused.
+    """
+    price = _check_series(price, "price")
+    div = _check_series(dividend_annual_rate, "dividend_annual_rate")
+    extra = div.dropna().index.difference(price.index)
+    if len(extra):
+        raise ValueError(
+            f"dividend dated where no price is, {len(extra)} date(s), first {extra[0].date()}"
+        )
+    div = div.reindex(price.index)
+    valid = div.notna()
+    if not valid.any():
+        raise ValueError("dividend_annual_rate has no value on a price date")
+    last = valid[valid].index[-1]
+    price = price.loc[:last]
+    div = div.loc[:last]
+    if div.isna().any():
+        first_gap = div[div.isna()].index[0]
+        raise ValueError(
+            f"dividend missing at {first_gap.date()} before the last dividend month; "
+            "a gap is not interpolated"
+        )
+    if (div < 0).any():
+        raise ValueError("dividend_annual_rate has a negative value")
+    months = price.index.to_period("M")
+    full = pd.period_range(months[0], months[-1], freq="M")
+    if months.has_duplicates or len(full) != len(months):
+        missing = full.difference(months)
+        where = f", first missing {missing[0]}" if len(missing) else ""
+        raise ValueError(
+            "price must hold one value in each calendar month; a monthly dividend "
+            f"cannot be chained over a gap{where}"
+        )
+    return chain_total_return_index(price, income=div / 12.0, base=base)
 
 
 def real_total_return_index(
