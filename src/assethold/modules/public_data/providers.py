@@ -24,6 +24,10 @@ Implementations:
   original publisher.
 * :class:`WorldBankPinkSheetIndexProvider` reads the monthly commodity price
   indexes (2010 = 100) from the ``Monthly Indices`` sheet of the same workbook.
+* :class:`UsdaErsFarmIncomeWealthProvider` reads annual US and state farm
+  income and balance-sheet series (for example the Dec. 31 value of farm
+  real estate) from the USDA ERS Farm Income and Wealth Statistics release
+  file, the original publisher.
 * :class:`FixtureSeriesProvider` and :class:`FixturePriceProvider` serve
   in-memory data for tests and offline runs.
 
@@ -45,6 +49,7 @@ import json
 import math
 import re
 import urllib.request
+import zipfile
 from typing import Callable, Mapping, Optional, Protocol, runtime_checkable
 
 import pandas as pd
@@ -92,11 +97,20 @@ PINK_SHEET_PRICES_SHEET = "Monthly Prices"
 PINK_SHEET_INDICES_SHEET = "Monthly Indices"  # commodity price indexes, 2010 = 100
 PINK_SHEET_MISSING = "\u2026"  # the workbook writes "…" for a month without a price
 
+# USDA ERS Farm Income and Wealth Statistics, all US and state series in one
+# CSV (zipped). The page "Data Files: U.S. and State-Level Farm Income and
+# Wealth Statistics" (updated 12/2/2026) linked this release on 27 Dec 2026.
+# The media id changes with each release; pass the current link as ``url``.
+USDA_ERS_FARM_INCOME_WEALTH_URL = (
+    "https://www.ers.usda.gov/media/30472/december-2-2026-release.zip"
+)
+
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
 
 _SERIES_ID_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9_.^-]+$")
 _BLS_SERIES_RE = re.compile(r"^[A-Z0-9]+$")
+_ERS_KEY_RE = re.compile(r"^[A-Z0-9-]{8,16}$")
 _FHFA_PLACE_RE = re.compile(r"^[A-Z_]+$")
 _DDP_SERIES_RE = re.compile(r"^[A-Z0-9_]+\.[A-Z]$")
 _PINK_SERIES_RE = re.compile(r"^[A-Za-z0-9 ,.()&/'*-]+$")
@@ -286,6 +300,40 @@ def parse_fhfa_hpi_csv(text: str, place: str) -> pd.Series:
         name=place,
     )
     return s.sort_index()
+
+
+def parse_ers_farm_income_wealth_csv(content: bytes, series_id: str) -> pd.Series:
+    """Parse one ``artificialKey`` from the ERS Farm Income and Wealth CSV.
+
+    The file is ISO-8859-1 (its ``unit_desc`` pads ``$1,000`` with no-break
+    spaces). Each key has one row per ``Year``. Balance-sheet keys are
+    "Dec. 31 value" amounts, so each row is dated 31 December of its year;
+    income keys are calendar-year flows and take the same date. Amounts are
+    returned as printed, in the unit of ``unit_desc`` (kept in
+    ``series.attrs["unit"]``). The file carries no forecast flag: the latest
+    year of a release may be an ERS forecast, and this parser does not mark it.
+    """
+    df = pd.read_csv(
+        io.BytesIO(content), encoding="latin-1", dtype=str, keep_default_na=False
+    )
+    rows = df[df["artificialKey"] == series_id]
+    if rows.empty:
+        raise ValueError(f"ERS file has no artificialKey {series_id!r}")
+    years = rows["Year"].astype(int)
+    if years.duplicated().any():
+        raise ValueError(f"ERS key {series_id!r} has more than one row per year")
+    units = {u.replace("\xa0", " ").strip() for u in rows["unit_desc"]}
+    if len(units) != 1:
+        raise ValueError(f"ERS key {series_id!r} has mixed units: {sorted(units)}")
+    s = pd.Series(
+        pd.to_numeric(rows["Amount"], errors="coerce").to_numpy(dtype=float),
+        index=pd.DatetimeIndex(
+            [pd.Timestamp(year=y, month=12, day=31) for y in years], name="date"
+        ),
+        name=series_id,
+    ).sort_index()
+    s.attrs["unit"] = units.pop()
+    return s
 
 
 def parse_pink_sheet_monthly_xlsx(content: bytes, series_id: str) -> pd.Series:
@@ -569,6 +617,34 @@ class FhfaHpiSeriesProvider:
             raise ValueError(f"invalid FHFA place code: {series_id!r}")
         text = self._fetch(FHFA_HPI_AT_US_CENSUS_URL)
         return _slice_series(parse_fhfa_hpi_csv(text, series_id), start, end)
+
+
+class UsdaErsFarmIncomeWealthProvider:
+    """USDA ERS Farm Income and Wealth Statistics; ``series_id`` is the
+    file's ``artificialKey`` (``FAAUSRE--EXP``: US Dec. 31 value of farm real
+    estate assets, excluding operator dwellings, $1,000)."""
+
+    def __init__(
+        self, fetch_bytes: FetchBytes = urllib_fetch_bytes, url: str = USDA_ERS_FARM_INCOME_WEALTH_URL
+    ):
+        self._fetch = fetch_bytes
+        self._url = url
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if not _ERS_KEY_RE.match(series_id):
+            raise ValueError(f"invalid ERS artificialKey: {series_id!r}")
+        with zipfile.ZipFile(io.BytesIO(self._fetch(self._url))) as z:
+            members = [n for n in z.namelist() if n.lower().endswith(".csv")]
+            if len(members) != 1:
+                raise ValueError(f"ERS release zip holds {len(members)} CSV files, expected 1")
+            content = z.read(members[0])
+        s = parse_ers_farm_income_wealth_csv(content, series_id)
+        unit = s.attrs["unit"]
+        s = _slice_series(s, start, end)
+        s.attrs["unit"] = unit
+        return s
 
 
 class FredSeriesProvider:
