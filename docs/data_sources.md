@@ -9,7 +9,7 @@ assethold reads market and economic data only from free public sources that need
 
 ## Status of this survey
 
-FRED was read on 25 Dec 2026: its terms pages, the four series pages and the four CSV downloads. The other hosts are still unchecked. The Federal Reserve Board's H.15 release page, its Data Download Program and its website disclaimer were read on 26 Dec 2026. Stooq, BLS, the Treasury yield-curve page and Robert Shiller's page gave no usable answer to the build network on 25 Dec 2026; fiscaldata.treasury.gov and fhfa.gov answered but were not read. The World Bank Commodity Markets page, its Data Catalog licence page and the Pink Sheet monthly workbook were read on 26 Dec 2026. A cell marked "not established" still has to be read from the source.
+FRED was read on 25 Dec 2026: its terms pages, the four series pages and the four CSV downloads. The other hosts are still unchecked. The Federal Reserve Board's H.15 release page, its Data Download Program and its website disclaimer were read on 26 Dec 2026. Stooq, BLS, the Treasury yield-curve page and Robert Shiller's page gave no usable answer to the build network on 25 Dec 2026; fiscaldata.treasury.gov and fhfa.gov answered but were not read. The World Bank Commodity Markets page, its Data Catalog licence page and the Pink Sheet monthly workbook were read on 26 Dec 2026. A cell marked "not established" still has to be read from the source. Shiller's page and his `ie_data.xls` download answered on 27 Dec 2026 (section below).
 
 ## Chosen source per data kind
 
@@ -25,6 +25,7 @@ FRED was read on 25 Dec 2026: its terms pages, the four series pages and the fou
 | Gold and commodities | World Bank Commodity Price Data (the Pink Sheet), `Monthly Prices` sheet, nominal US dollars (for example `Gold`, $/troy oz; `Crude oil, Brent`, $/bbl) | `WorldBankPinkSheetSeriesProvider` | `https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/related/CMO-Historical-Data-Monthly.xlsx` (December 2026 release; the id changes each release) | World Bank: CC BY 4.0; series built on third-party quotes not established; see below | none published | monthly, 1960M01 to 2026M11, 803 rows; gold has no missing month |
 | Commodity price indexes | World Bank Pink Sheet, `Monthly Indices` sheet, 2010 = 100, nominal US dollars (for example `Total Index`, `Energy`, `Non-energy`, `Precious Metals`) | `WorldBankPinkSheetIndexProvider` | the same workbook as gold and commodities | as for gold and commodities | none published | monthly, 1960M01 to 2026M11, 803 rows; none of the 16 indexes has a missing month |
 | Farm real estate (farmland) | USDA ERS Farm Income and Wealth Statistics, the original publisher: one CSV of all US and state series per release; key `FAAUSRE--EXP`, US Dec. 31 value of real estate assets excluding operator dwellings, $1,000 | `UsdaErsFarmIncomeWealthProvider` | `https://www.ers.usda.gov/media/30472/december-2-2026-release.zip` (release of 2 Dec 2026, linked from the ERS page "Data Files: U.S. and State-Level Farm Income and Wealth Statistics" on 27 Dec 2026; the media id changes with each release) | US Government work, 17 U.S.C. 105; no ERS terms page found | none published | annual, 1910 to 2026, 117 rows, none blank (27 Dec 2026); the latest year may be an ERS forecast and the file has no flag for it |
+| US equities with dividends, long run | R. J. Shiller, "Stock Market Data Used in Irrational Exuberance", `ie_data.xls`, sheet `Data`, input columns `P` (S&P composite price), `D` (dividend), `E` (earnings), `CPI` and `GS10` (long interest rate, percent) | `ShillerIeDataSeriesProvider` (needs `xlrd`) | `https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/downloads/ie_data.xls`, the download link on shillerdata.com (27 Dec 2026) | not established: the workbook carries no licence; see below | none published | monthly, 1871-01 to 2024-09, 1 845 rows; `D` and `E` blank for 2024-07 to 2024-09 (file last saved 4 Sep 2024) |
 
 Table 1: Chosen sources. The row counts include blank cells.
 
@@ -52,6 +53,15 @@ Sources: the Board's disclaimer `https://www.federalreserve.gov/disclaimer.htm` 
 - **Gaps.** Footnote 9 of the release says the 30-year series was discontinued on 18 Feb 2002 and reintroduced on 9 Feb 2006; those cells are blank.
 - **Check.** The 22 Dec 2026 row of the download equals the release page (10-year nominal 5.02 percent). The test fixture `tests/modules/public_data/fixtures/h15_treasury_constant_maturities_excerpt.csv` is an unedited excerpt of that download, retrieved 26 Dec 2026.
 
+### Shiller `ie_data.xls` (read 27 Dec 2026)
+
+Sources: Robert Shiller's page `http://www.econ.yale.edu/~shiller/data.htm` (it links to `https://shillerdata.com/`) and the workbook itself, SHA-256 `59532175bd1b95cee294de96fe05856cfb109663e235b5c2e5a496b258ba00c3`, the same file that `tests/modules/asset_value/test_excess_cape_yield.py` reads. shillerdata.com reset the connection from the build network on 27 Dec 2026; the file link answered.
+
+- **Redistribution.** The workbook has two sheets, `Disclaimer` and `Data`. The `Disclaimer` sheet says the data and CAPE ratio "were developed by Robert J. Shiller using various public sources" and gives no warranty. No licence or reuse terms were found in the workbook or on the two pages read. The S&P composite series rests on Standard & Poor's index data, and S&P's terms for it are not established. So assethold commits no table built from it, as for FRED and the Pink Sheet. The test fixture is synthetic: it keeps the sheet layout and holds no source value.
+- **Layout.** Sheet `Data` opens with titles and a header that ends in a row reading `Date, P, D, E, CPI, Fraction, Rate GS10` in columns A to G; derived columns (real prices, CAPE, returns) follow and are not served. Column A is a number `YYYY.MM`, so October is `YYYY.1`. The sheet ends with a note row: September 2024 price is the 4 September close, August and September CPI are estimated, September GS10 is the 3 September value. The provider refuses a moved header, text in a value cell and a month outside 1 to 12.
+- **Dividend definition.** What `D` and `E` measure (for example a 12-month sum, and how months between quarterly reports are filled) is not printed in the workbook and is not established here; it has to be read from Shiller's documentation before a total-return index is built.
+- **Reader.** `.xls` needs the `xlrd` package, which is not a dependency of assethold; the provider raises an `ImportError` naming it.
+
 ### BLS and FHFA (read 26 Dec 2026)
 
 Sources: 17 U.S.C. 105 (`https://www.law.cornell.edu/uscode/text/17/105`), the FHFA HPI page `https://www.fhfa.gov/data/hpi` ("Quarterly All-Transactions Indexes"), and the BLS Public Data API v1 replies.
@@ -75,7 +85,7 @@ Sources: the World Bank Commodity Markets page `https://www.worldbank.org/en/res
 
 Notes:
 
-- Gold and commodities come from the World Bank Pink Sheet (Table 1, section above). The `Monthly Indices` sheet (commodity price indexes, 2010 = 100) is read by `WorldBankPinkSheetIndexProvider` (Table 1). The workbook's `Index Weights` sheet (dated May 2, 2023) gives them as Laspeyres indexes of the commodity prices, weighted by 2002-04 export values of low- and middle-income countries (for example gold 77.8 % of `Precious Metals`, crude oil 84.6 % of `Energy`). They therefore rest on the same third-party quotes, and no index table is committed either. Robert Shiller's long-run market data (`http://www.econ.yale.edu/~shiller/data.htm`) has not been checked.
+- Gold and commodities come from the World Bank Pink Sheet (Table 1, section above). The `Monthly Indices` sheet (commodity price indexes, 2010 = 100) is read by `WorldBankPinkSheetIndexProvider` (Table 1). The workbook's `Index Weights` sheet (dated May 2, 2023) gives them as Laspeyres indexes of the commodity prices, weighted by 2002-04 export values of low- and middle-income countries (for example gold 77.8 % of `Precious Metals`, crude oil 84.6 % of `Energy`). They therefore rest on the same third-party quotes, and no index table is committed either. Robert Shiller's long-run market data is read by `ShillerIeDataSeriesProvider` (Table 1, section above).
 - Farmland comes from the USDA ERS farm-sector balance sheet (Table 1), read on 27 Dec 2026. `FAAUSRE--EXP` is the aggregate Dec. 31 value of all US farm real estate assets, excluding operator dwellings. It is not a price per acre: it also moves with the land in farms and with what stands on it, so an index built from it is not a same-acre price index. The release CSV is ISO-8859-1. A per-acre series (the NASS Land Values survey) was not read: the Quick Stats API needs a key (HTTP 401 without one) and nass.usda.gov answered 403 to the build network on 27 Dec 2026. No farmland table is committed; rents (farmland income) are not included.
 
 ## Candidates still to compare
@@ -88,7 +98,7 @@ Notes:
 | Federal Reserve Board H.15 data download | rates, the original publisher | none | chosen for interest rates on 26 Dec 2026 (Table 1); only the Treasury constant maturities package is wired |
 | World Bank commodity prices (Pink Sheet) | commodities, gold | none | wired on 26 Dec 2026 (Table 1), `Monthly Prices` and `Monthly Indices` sheets |
 | SEC EDGAR (`https://www.sec.gov/`) | filings, not prices | none for public pages; the SEC asks automated clients to declare a User-Agent | not compared |
-| Robert Shiller long-run data | US equities, CPI and long rate | none | not compared |
+| Robert Shiller long-run data | US equities, CPI and long rate | none | wired on 27 Dec 2026 (Table 1); reuse terms not established |
 
 Table 2: Candidates not yet compared.
 

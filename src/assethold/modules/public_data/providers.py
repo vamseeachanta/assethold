@@ -28,6 +28,9 @@ Implementations:
   income and balance-sheet series (for example the Dec. 31 value of farm
   real estate) from the USDA ERS Farm Income and Wealth Statistics release
   file, the original publisher.
+* :class:`ShillerIeDataSeriesProvider` reads the monthly US stock market
+  inputs (S&P composite price, dividend, earnings, CPI and the long rate)
+  from sheet ``Data`` of R. J. Shiller's ``ie_data.xls``.
 * :class:`FixtureSeriesProvider` and :class:`FixturePriceProvider` serve
   in-memory data for tests and offline runs.
 
@@ -96,6 +99,21 @@ PINK_SHEET_MONTHLY_URL = (
 PINK_SHEET_PRICES_SHEET = "Monthly Prices"
 PINK_SHEET_INDICES_SHEET = "Monthly Indices"  # commodity price indexes, 2010 = 100
 PINK_SHEET_MISSING = "\u2026"  # the workbook writes "…" for a month without a price
+
+# R. J. Shiller, "Stock Market Data Used in Irrational Exuberance", the
+# ``ie_data.xls`` download linked from shillerdata.com (read 27 Dec 2026;
+# file last saved 4 Sep 2024). The workbook carries no licence; its
+# ``Disclaimer`` sheet says the data were "developed by Robert J. Shiller using
+# various public sources". Reading it needs the ``xlrd`` package (.xls).
+SHILLER_IE_DATA_URL = (
+    "https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/"
+    "downloads/ie_data.xls"
+)
+SHILLER_DATA_SHEET = "Data"
+# Series id -> label in the last header row of sheet Data, for the source
+# inputs (columns B to E and G). Derived columns (real prices, CAPE, returns)
+# are Shiller's computations and are not served.
+SHILLER_INPUT_COLUMNS = {"P": "P", "D": "D", "E": "E", "CPI": "CPI", "GS10": "Rate GS10"}
 
 # USDA ERS Farm Income and Wealth Statistics, all US and state series in one
 # CSV (zipped). The page "Data Files: U.S. and State-Level Farm Income and
@@ -645,6 +663,107 @@ class UsdaErsFarmIncomeWealthProvider:
         s = _slice_series(s, start, end)
         s.attrs["unit"] = unit
         return s
+
+
+def _read_shiller_data_sheet(content: bytes) -> pd.DataFrame:
+    try:
+        import xlrd  # noqa: F401
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise ImportError(
+            "reading Shiller's ie_data.xls needs the xlrd package: pip install xlrd"
+        ) from exc
+    return pd.read_excel(
+        io.BytesIO(content), sheet_name=SHILLER_DATA_SHEET, header=None, engine="xlrd"
+    )
+
+
+def _shiller_header_label(sheet: pd.DataFrame, header_row: int, col: int) -> str:
+    parts = []
+    for r in range(max(0, header_row - 3), header_row + 1):
+        v = sheet.iat[r, col]
+        if isinstance(v, str) and v.strip():
+            parts.append(v.strip())
+    return " ".join(parts)
+
+
+def parse_shiller_ie_data_sheet(sheet: pd.DataFrame, series_id: str) -> pd.Series:
+    """Parse one input column of sheet ``Data`` of Shiller's ``ie_data.xls``.
+
+    *sheet* is the sheet read with ``header=None``. The header ends in a row
+    whose column A reads ``Date``; that row must read ``P, D, E, CPI`` in
+    columns B to E and ``Rate GS10`` in column G. Data rows follow, one per
+    month, with column A a number ``YYYY.MM``; Excel stores October as
+    ``YYYY.1``, so the month is the fraction times 100, rounded. The first row
+    whose column A is not a number ends the data (the sheet closes with a
+    note row). Blank cells (recent dividend and earnings months) are NaN;
+    text in a value cell is refused. Values are returned as printed, dated
+    at the first day of the month; ``attrs["label"]`` holds the header text.
+    """
+    if series_id not in SHILLER_INPUT_COLUMNS:
+        raise ValueError(
+            f"{series_id!r} is not an input column of ie_data.xls; "
+            f"choose one of {sorted(SHILLER_INPUT_COLUMNS)}"
+        )
+    col_a = sheet.iloc[:, 0]
+    header_rows = [i for i, v in enumerate(col_a) if isinstance(v, str) and v.strip() == "Date"]
+    if len(header_rows) != 1:
+        raise ValueError(f"ie_data.xls Data sheet: expected one 'Date' header row, found {len(header_rows)}")
+    h = header_rows[0]
+    expected = {1: "P", 2: "D", 3: "E", 4: "CPI", 6: "Rate GS10"}
+    for c, label in expected.items():
+        got = sheet.iat[h, c] if c < sheet.shape[1] else None
+        if not (isinstance(got, str) and got.strip() == label):
+            raise ValueError(
+                f"ie_data.xls Data sheet: header column {c + 1} reads {got!r}, expected {label!r}"
+            )
+    col = next(c for c, label in expected.items() if label == SHILLER_INPUT_COLUMNS[series_id])
+    dates, values = [], []
+    for r in range(h + 1, sheet.shape[0]):
+        a = sheet.iat[r, 0]
+        if isinstance(a, bool) or not isinstance(a, (int, float)) or (isinstance(a, float) and math.isnan(a)):
+            break
+        year = int(math.floor(a))
+        month = int(round((a - year) * 100))
+        if not 1 <= month <= 12:
+            raise ValueError(f"ie_data.xls Data sheet row {r + 1}: month {month} from date {a!r}")
+        v = sheet.iat[r, col]
+        if isinstance(v, str) or isinstance(v, bool):
+            raise ValueError(f"ie_data.xls Data sheet row {r + 1}: {v!r} is not a number")
+        dates.append(pd.Timestamp(year=year, month=month, day=1))
+        values.append(math.nan if v is None else float(v))
+    if not dates:
+        raise ValueError("ie_data.xls Data sheet has no data rows")
+    idx = pd.DatetimeIndex(dates, name="date")
+    if not (idx.is_unique and idx.is_monotonic_increasing):
+        raise ValueError("ie_data.xls Data sheet dates are not unique and increasing")
+    s = pd.Series(values, index=idx, name=series_id, dtype=float)
+    s.attrs["label"] = _shiller_header_label(sheet, h, col)
+    return s
+
+
+class ShillerIeDataSeriesProvider:
+    """Monthly US stock market inputs from R. J. Shiller's ``ie_data.xls``,
+    sheet ``Data``: ``P`` (S&P composite price), ``D`` (dividend), ``E``
+    (earnings), ``CPI`` and ``GS10`` (long interest rate, percent). One call
+    fetches the whole workbook (about 1.6 MB). Needs ``xlrd``."""
+
+    def __init__(self, fetch_bytes: FetchBytes = urllib_fetch_bytes, url: str = SHILLER_IE_DATA_URL):
+        if not url.startswith("https://"):
+            raise ValueError(f"Shiller ie_data url must be https: {url!r}")
+        self._fetch = fetch_bytes
+        self._url = url
+
+    def get_series(
+        self, series_id: str, start: Optional[str] = None, end: Optional[str] = None
+    ) -> pd.Series:
+        if series_id not in SHILLER_INPUT_COLUMNS:
+            raise ValueError(f"invalid Shiller ie_data series id: {series_id!r}")
+        sheet = _read_shiller_data_sheet(self._fetch(self._url))
+        s = parse_shiller_ie_data_sheet(sheet, series_id)
+        attrs = dict(s.attrs)
+        out = _slice_series(s, start, end)
+        out.attrs = attrs
+        return out
 
 
 class FredSeriesProvider:
