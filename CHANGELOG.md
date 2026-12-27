@@ -13,6 +13,7 @@ Changes merged since the repository was published on 25 Dec 2026 with code and a
 
 ### Added
 
+- asset_classes: `annual_rate` income kind and the `us_equities_shiller` spec entry, built from Shiller's P, D and CPI (part of #43)
 - asset_classes: equity total-return index from a price and an annual dividend rate, matching Shiller's column J (part of #43)
 - logging: appliance and portfolio reports CLIs configure logging first (part of #14) (#79)
 - options, market_alerts: screening_status summary per run (part of #29) (#80)

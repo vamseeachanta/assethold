@@ -490,6 +490,11 @@ def build_asset_class(
     income_spec = spec.get("income")
     if kind != "level" and income_spec:
         raise ValueError("a yield price carries its own income; give no income series")
+    income_kind = income_spec.get("kind", "paid") if income_spec else None
+    if income_kind not in (None, "paid", "annual_rate"):
+        raise ValueError(
+            f"income kind must be 'paid' or 'annual_rate', not {income_kind!r}"
+        )
     price = provider.get_series(spec["price"]["series_id"], start, end)
     if kind == "yield":
         price = bill_index_from_yields(price)
@@ -501,6 +506,18 @@ def build_asset_class(
         else None
     )
     cpi = provider.get_series(spec["deflator"]["series_id"], start, end)
+    if income_kind == "annual_rate":
+        # A dividend at an annual rate (Shiller's D) is reinvested monthly:
+        # the price becomes the monthly total-return index and carries it.
+        price = _check_series(price, "price").dropna()
+        months = price.index.to_period("M")
+        full = pd.period_range(months[0], months[-1], freq="M")
+        if months.has_duplicates or len(full) != len(months):
+            raise ValueError(
+                "an annual_rate income needs a monthly price, one value in each month"
+            )
+        price = equity_total_return_index(price, income)
+        income = None
     if annual:
         price = to_annual(price, how="last", complete_only=True)
         income = (
@@ -552,7 +569,13 @@ def build_asset_class(
                     " years (Damodaran, histretSP.xls, January 2026; no roll-down,"
                     " annual coupons); then "
                     if kind == "par_bond_yield"
-                    else ""
+                    else (
+                        "dividend at an annual rate D_t (four-quarter total, monthly"
+                        " interpolated) reinvested monthly: I_t = I_(t-1) * (P_t +"
+                        " D_t/12)/P_(t-1), ending at the last dividend month; then "
+                        if income_kind == "annual_rate"
+                        else ""
+                    )
                 )
             )
             + "total-return chaining r_t = (P_t + D_t)/P_(t-1) - 1, then deflation "

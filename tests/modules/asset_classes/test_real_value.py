@@ -255,6 +255,10 @@ def test_committed_spec_builds_with_fixture_provider():
             data[entry["deflator"]["series_id"]] = pd.Series(
                 1.0, index=pd.date_range("2000-01-31", periods=48, freq="ME")
             )
+        if (entry.get("income") or {}).get("kind") == "annual_rate":
+            # A dividend at an annual rate needs monthly inputs.
+            monthly = pd.date_range("2000-01-01", periods=36, freq="MS")
+            data = {i: pd.Series(1.0, index=monthly) for i in ids}
         provider = _FixtureProvider(data)
         table, sidecar = rv.build_asset_class(
             entry, provider, retrieval_date="2026-12-25"
