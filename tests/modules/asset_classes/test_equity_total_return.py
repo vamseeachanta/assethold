@@ -1,0 +1,137 @@
+"""Equity total-return index from a price and an annual dividend rate (issue #43).
+
+Method source: R. J. Shiller, https://shillerdata.com/ (read 27 Dec 2026):
+monthly dividends are "computed from the S&P four-quarter totals for the
+quarters since 1926, with linear interpolation to monthly figures"; before
+1926 they are annual Cowles data "interpolated from annual data"; prices are
+"monthly averages of daily closing prices". So ``D`` is an annual rate and a
+month earns ``D/12``.
+
+Comparator: ``ie_data.xls`` (file last saved 4 Sep 2024, SHA-256
+59532175bd1b95cee294de96fe05856cfb109663e235b5c2e5a496b258ba00c3), sheet
+``Data``, column J "Real Total Return Price". Over all 1 841 month pairs with
+a dividend (1871-02 to 2024-06), ``J_t / J_(t-1)`` equals
+``(P_t + D_t / 12) / P_(t-1) * CPI_(t-1) / CPI_t`` to 5.1e-16; using
+``D_(t-1)`` in place of ``D_t`` misses by up to 1.1e-3. The three pairs below
+pin that from columns A (date), B (P), C (D), E (CPI) and J; in each pair
+``D`` changes, so the two readings differ.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pandas as pd
+import pytest
+
+from assethold.modules.asset_classes import real_value as rv
+
+# (date, sheet row, P col B, D col C, CPI col E, Real Total Return Price col J)
+SHILLER_PAIRS = [
+    (
+        ("1990.01", 1437, 339.97, 11.14, 127.4, 280537.5738852524),
+        ("1990.02", 1438, 330.45, 11.23, 128.0, 272172.2468020467),
+    ),
+    (
+        ("2008.10", 1662, 968.8, 28.696666666666665, 216.573, 692805.1632656127),
+        ("2008.11", 1663, 883.04, 28.543333333333333, 212.425, 645541.7236887901),
+    ),
+    (
+        ("2020.03", 1799, 2652.3936363636367, 59.58060358638012, 258.115, 2015128.3161948544),
+        ("2020.04", 1800, 2761.975238095238, 59.61373572425342, 256.389, 2116307.6606503506),
+    ),
+]
+
+
+def _month(label: str) -> pd.Timestamp:
+    year, month = label.split(".")
+    return pd.Timestamp(year=int(year), month=int(month), day=1)
+
+
+def _monthly(values, start="2000-01-01"):
+    idx = pd.date_range(start, periods=len(values), freq="MS")
+    return pd.Series(values, index=idx, dtype=float)
+
+
+@pytest.mark.parametrize("prev,cur", SHILLER_PAIRS)
+def test_real_equity_index_matches_shiller_column_j(prev, cur):
+    idx = [_month(prev[0]), _month(cur[0])]
+    price = pd.Series([prev[2], cur[2]], index=idx)
+    dividend = pd.Series([prev[3], cur[3]], index=idx)
+    cpi = pd.Series([prev[4], cur[4]], index=idx)
+    nominal = rv.equity_total_return_index(price, dividend)
+    real = rv.deflate(nominal, cpi)
+    assert real.iloc[1] / real.iloc[0] == pytest.approx(cur[5] / prev[5], rel=1e-14)
+
+
+def test_hand_case_month_earns_one_twelfth_of_the_annual_rate():
+    # SYNTHETIC. Month 2: (102 + 12/12) / 100 = 1.03; month 3: (99 + 24/12) / 102.
+    price = _monthly([100.0, 102.0, 99.0])
+    dividend = _monthly([6.0, 12.0, 24.0])
+    out = rv.equity_total_return_index(price, dividend)
+    assert out.iloc[0] == pytest.approx(100.0)
+    assert out.iloc[1] == pytest.approx(103.0, abs=1e-12)
+    assert out.iloc[2] == pytest.approx(103.0 * 101.0 / 102.0, abs=1e-12)
+
+
+def test_trailing_months_without_a_dividend_are_dropped_not_priced_alone():
+    # SYNTHETIC. The sheet leaves D blank for its last months; Shiller's column J
+    # then runs on price alone. Here the index ends at the last dividend month.
+    price = _monthly([100.0, 101.0, 102.0, 103.0])
+    dividend = _monthly([12.0, 12.0, math.nan, math.nan])
+    out = rv.equity_total_return_index(price, dividend)
+    assert list(out.index) == list(price.index[:2])
+    assert out.iloc[1] == pytest.approx(102.0, abs=1e-12)
+
+
+def test_interior_dividend_gap_is_refused():
+    price = _monthly([100.0, 101.0, 102.0])
+    dividend = _monthly([12.0, math.nan, 12.0])
+    with pytest.raises(ValueError, match="dividend"):
+        rv.equity_total_return_index(price, dividend)
+
+
+def test_dividend_on_a_date_without_a_price_is_refused():
+    price = _monthly([100.0, 101.0])
+    dividend = _monthly([12.0, 12.0, 12.0])
+    with pytest.raises(ValueError, match="price"):
+        rv.equity_total_return_index(price, dividend)
+
+
+def test_negative_dividend_rate_is_refused():
+    price = _monthly([100.0, 101.0])
+    dividend = _monthly([12.0, -1.0])
+    with pytest.raises(ValueError, match="negative"):
+        rv.equity_total_return_index(price, dividend)
+
+
+def test_no_dividend_at_all_is_refused():
+    price = _monthly([100.0, 101.0])
+    dividend = _monthly([math.nan, math.nan])
+    with pytest.raises(ValueError, match="dividend"):
+        rv.equity_total_return_index(price, dividend)
+
+
+@pytest.mark.live_data
+def test_whole_sheet_matches_column_j():  # pragma: no cover - network
+    pytest.importorskip("xlrd")
+    from assethold.modules.public_data import ShillerIeDataSeriesProvider
+    from assethold.modules.public_data.providers import (
+        SHILLER_IE_DATA_URL,
+        _read_shiller_data_sheet,
+        urllib_fetch_bytes,
+    )
+
+    content = urllib_fetch_bytes(SHILLER_IE_DATA_URL)
+    provider = ShillerIeDataSeriesProvider(fetch_bytes=lambda url: content)
+    price, dividend, cpi = (provider.get_series(k) for k in ("P", "D", "CPI"))
+    real = rv.deflate(rv.equity_total_return_index(price, dividend), cpi)
+    sheet = _read_shiller_data_sheet(content)
+    header = next(i for i, v in enumerate(sheet.iloc[:, 0]) if v == "Date")
+    col_j = pd.Series(
+        sheet.iloc[header + 1 : header + 1 + len(real), 9].astype(float).to_numpy(),
+        index=real.index,
+    )
+    got = real / real.shift(1)
+    want = col_j / col_j.shift(1)
+    assert (got - want).abs().iloc[1:].max() < 1e-12
