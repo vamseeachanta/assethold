@@ -629,3 +629,23 @@ def test_committed_spec_lists_h15_ten_year_bond():
     assert bond["price"]["series_id"] == "RIFLGFCY10_N.B"
     assert bond["price"]["kind"] == "par_bond_yield"
     assert bond["income"] is None
+
+
+def test_build_asset_class_starts_at_first_year_every_input_has():
+    # The bond index starts in 1999 but CPI only in 2000 (as the rebuild's
+    # CPI fetch can start after a long yield history): the table starts in
+    # 2000, rebased to 100 there, instead of failing on a missing CPI year.
+    provider = _FixtureProvider(
+        {
+            "BILL": _daily("1999-01-04", "2003-03-31", 5.0),
+            "CPI": pd.Series(
+                [110.0] * 12 + [121.0] * 12 + [133.1] * 12,
+                index=pd.date_range("2000-01-31", periods=36, freq="ME"),
+            ),
+        }
+    )
+    table, sidecar = rv.build_asset_class(_bond_spec(), provider, retrieval_date="2026-12-27")
+    assert [d.year for d in table.index] == [2000, 2001, 2002]
+    assert table["nominal_index"].tolist() == pytest.approx([100.0, 105.0, 110.25])
+    assert table["real_index"].tolist() == pytest.approx([100.0, 105.0 / 1.1, 110.25 / 1.21])
+    assert "first year every input" in sidecar["method"]

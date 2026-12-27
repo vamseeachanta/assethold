@@ -462,12 +462,16 @@ def build_asset_class(
             else to_annual(income, how="sum", complete_only=True)
         )
         cpi = to_annual(cpi, how="mean", complete_only=True)
-        last = min(
-            s.index[-1] for s in (price, cpi, income) if s is not None and len(s)
+        present = [s for s in (price, cpi, income) if s is not None and len(s)]
+        first = max(s.index[0] for s in present)
+        last = min(s.index[-1] for s in present)
+        price = price[(price.index >= first) & (price.index <= last)]
+        cpi = cpi[(cpi.index >= first) & (cpi.index <= last)]
+        income = (
+            None
+            if income is None
+            else income[(income.index >= first) & (income.index <= last)]
         )
-        price = price[price.index <= last]
-        cpi = cpi[cpi.index <= last]
-        income = None if income is None else income[income.index <= last]
     else:
         price = _check_series(price, "price")
         cpi = _on_dates_of(cpi, price.index, "cpi")
@@ -508,8 +512,8 @@ def build_asset_class(
             "real_t = nominal_t * CPI_base / CPI_t, base = first date"
             + (
                 "; annual: last price of the year, income summed, CPI annual mean;"
-                " complete calendar years only, ending at the last year every"
-                " input completes"
+                " complete calendar years only, from the first year every input"
+                " has to the last year every input completes"
                 if annual
                 else "; monthly: CPI and income taken in the calendar month of each"
                 " price date, ending at the last month every input has"
