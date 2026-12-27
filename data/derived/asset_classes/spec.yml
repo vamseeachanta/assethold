@@ -4,7 +4,8 @@
 # source is chosen there are listed; the others are not established yet.
 # Each series names its provider: bls (BlsSeriesProvider), fhfa
 # (FhfaHpiSeriesProvider) or fedh15 (FedH15SeriesProvider), all original
-# publishers. A price with kind: yield is a quoted yield in percent per year,
+# publishers, or shiller (ShillerIeDataSeriesProvider). An income with kind:
+# annual_rate is a dividend at an annual rate, reinvested monthly at D/12. A price with kind: yield is a quoted yield in percent per year,
 # turned into monthly returns by bill_index_from_yields.
 retrieval_note: >-
   No table is committed yet: the BLS Public Data API v1 refused the rebuild
@@ -116,3 +117,44 @@ asset_classes:
         the agency's own terms page was not read
     units: real total-return index of a constant-maturity 10-year Treasury, base 100 at the first year, money of the first year
     licence: see the price and deflator entries
+  - asset_class: us_equities_shiller
+    description: >-
+      US large-cap equities with dividends reinvested monthly, the S&P
+      composite of R. J. Shiller's ie_data.xls, deflated by the CPI column of
+      the same sheet
+    price:
+      series_id: P
+      provider: shiller
+      source: >-
+        R. J. Shiller, Stock Market Data Used in Irrational Exuberance,
+        ie_data.xls, sheet Data, column P (S&P composite, monthly average of
+        daily closes), from January 1871
+      url: https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/downloads/ie_data.xls
+    income:
+      series_id: D
+      kind: annual_rate
+      provider: shiller
+      source: >-
+        same workbook, column D: dividend per share at an annual rate, the S&P
+        four-quarter total since 1926 interpolated linearly to months, annual
+        Cowles data interpolated before 1926 (https://shillerdata.com/, read
+        27 Dec 2026)
+      url: https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/downloads/ie_data.xls
+    income_note: >-
+      cash dividends only; share repurchases are not in D. The monthly index
+      reproduces the ratios of the sheet's column J (Real Total Return Price)
+      to 5.1e-16 and ends at the last month with a dividend (column J runs on
+      price alone after it)
+    deflator:
+      series_id: CPI
+      provider: shiller
+      source: >-
+        same workbook, column CPI: BLS CPI-U from 1913, spliced before 1913 to
+        the Warren and Pearson price index at the January 1913 ratio
+        (https://shillerdata.com/, read 27 Dec 2026)
+      url: https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/downloads/ie_data.xls
+    units: real total-return index of US equities, base 100 at the first year, money of the first year
+    licence: >-
+      not established: the workbook carries no licence, and S&P's terms for
+      the index data behind it were not read (docs/data_sources.md); no table
+      is committed

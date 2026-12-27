@@ -130,3 +130,114 @@ def test_whole_sheet_matches_column_j():  # pragma: no cover - network
     got = real / real.shift(1)
     want = col_j / col_j.shift(1)
     assert (got - want).abs().iloc[1:].max() < 1e-12
+
+
+# --- build_asset_class with an annual-rate income (issue #43) -----------------
+
+
+class _FixtureProvider:
+    def __init__(self, data):
+        self.data = data
+
+    def get_series(self, series_id, start=None, end=None):
+        return self.data[series_id]
+
+
+def _equity_spec():
+    return {
+        "asset_class": "synthetic_equity",
+        "price": {"series_id": "P", "source": "fixture", "url": "https://example.org/p"},
+        "income": {
+            "series_id": "D",
+            "kind": "annual_rate",
+            "source": "fixture",
+            "url": "https://example.org/d",
+        },
+        "deflator": {"series_id": "CPI", "source": "fixture", "url": "https://example.org/cpi"},
+        "units": "real total-return index, base 100",
+        "licence": "synthetic",
+    }
+
+
+def _equity_data(months=36, start="2000-01-01"):
+    # SYNTHETIC. Price rises 1 % a month, D is 12 a year, CPI flat for a year then +10 %.
+    idx = pd.date_range(start, periods=months, freq="MS")
+    price = pd.Series([100.0 * 1.01**i for i in range(months)], index=idx)
+    div = pd.Series(12.0, index=idx)
+    cpi = pd.Series([100.0 if i < 12 else 110.0 for i in range(months)], index=idx)
+    return {"P": price, "D": div, "CPI": cpi}
+
+
+def test_build_monthly_equity_reinvests_one_twelfth_of_the_rate_each_month():
+    data = _equity_data()
+    table, sidecar = rv.build_asset_class(
+        _equity_spec(), _FixtureProvider(data), retrieval_date="2026-12-27", annual=False
+    )
+    want = rv.equity_total_return_index(data["P"], data["D"])
+    assert table["nominal_index"].tolist() == pytest.approx(want.tolist(), rel=1e-14)
+    # Month 2: (101 + 1) / 100.
+    assert table["nominal_index"].iloc[1] == pytest.approx(102.0, abs=1e-12)
+    assert table["real_index"].iloc[12] == pytest.approx(want.iloc[12] / 1.1, rel=1e-14)
+    assert sidecar["income_included"] is True
+    assert "D_t/12" in sidecar["method"]
+    rv.validate_sidecar(sidecar)
+
+
+def test_build_annual_equity_takes_december_of_the_monthly_index():
+    data = _equity_data()
+    table, sidecar = rv.build_asset_class(
+        _equity_spec(), _FixtureProvider(data), retrieval_date="2026-12-27"
+    )
+    monthly = rv.equity_total_return_index(data["P"], data["D"])
+    dec = monthly[monthly.index.month == 12]
+    assert [d.year for d in table.index] == [2000, 2001, 2002]
+    # Annual nominal index is the December level rebased to 100 at the first year.
+    assert table["nominal_index"].tolist() == pytest.approx(
+        (100.0 * dec / dec.iloc[0]).tolist(), rel=1e-14
+    )
+    # CPI annual means 100, 110, 110.
+    assert table["real_index"].iloc[1] == pytest.approx(
+        table["nominal_index"].iloc[1] / 1.1, rel=1e-14
+    )
+    assert "reinvested monthly" in sidecar["method"]
+    rv.validate_sidecar(sidecar)
+
+
+def test_build_annual_rate_income_refuses_a_non_monthly_price():
+    data = _equity_data()
+    data["P"] = data["P"].iloc[::3]
+    data["D"] = data["D"].iloc[::3]
+    with pytest.raises(ValueError, match="monthly"):
+        rv.build_asset_class(_equity_spec(), _FixtureProvider(data), retrieval_date="2026-12-27")
+
+
+def test_build_refuses_unknown_income_kind():
+    spec = _equity_spec()
+    spec["income"]["kind"] = "quarterly_total"
+    with pytest.raises(ValueError, match="income kind"):
+        rv.build_asset_class(spec, _FixtureProvider(_equity_data()), retrieval_date="2026-12-27")
+
+
+def test_committed_spec_routes_us_equities_to_shiller():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    spec = yaml.safe_load((root / "data/derived/asset_classes/spec.yml").read_text())
+    eq = {e["asset_class"]: e for e in spec["asset_classes"]}["us_equities_shiller"]
+    assert (eq["price"]["provider"], eq["price"]["series_id"]) == ("shiller", "P")
+    assert (eq["income"]["provider"], eq["income"]["series_id"]) == ("shiller", "D")
+    assert eq["income"]["kind"] == "annual_rate"
+    assert (eq["deflator"]["provider"], eq["deflator"]["series_id"]) == ("shiller", "CPI")
+
+
+def test_build_aligns_month_start_dividends_to_month_end_prices():
+    # SYNTHETIC. Price dated at month end, D and CPI at month start: same months.
+    data = _equity_data()
+    data["P"].index = data["P"].index + pd.offsets.MonthEnd(0)
+    table, _ = rv.build_asset_class(
+        _equity_spec(), _FixtureProvider(data), retrieval_date="2026-12-27", annual=False
+    )
+    assert table["nominal_index"].iloc[1] == pytest.approx(102.0, abs=1e-12)
+    assert len(table) == 36
