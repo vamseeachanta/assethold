@@ -18,3 +18,4 @@ portfolio:
     positions_csv: examples/workflows/portfolio/outputs/positions.csv
     allocation_csv: examples/workflows/portfolio/outputs/allocation.csv
     summary_json: examples/workflows/portfolio/outputs/summary.json
+    report_html: examples/workflows/portfolio/outputs/report.html

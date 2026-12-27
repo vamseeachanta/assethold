@@ -3,11 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from assethold.modules.workflow_io import (
+    current_input_file,
     output_path,
     record_outputs,
     section,
     write_summary,
 )
+from assethold.modules.workflow_report import write_html_report
 from assethold.portfolio.allocation import (
     AllocationRow,
     allocation_to_dataframe,
@@ -92,21 +94,28 @@ class PortfolioWorkflow:
         # would otherwise translate \n to \r\n, changing each file's sha256 and
         # size -- and these files feed the workflow_api result_hash, which is
         # contractually a cross-platform determinism value. See assethold#85.
-        positions_to_dataframe(positions).to_csv(
-            positions_file, index=False, lineterminator="\n"
-        )
-        allocation_to_dataframe(allocation).to_csv(
-            allocation_file, index=False, lineterminator="\n"
-        )
+        positions_table = positions_to_dataframe(positions)
+        allocation_table = allocation_to_dataframe(allocation)
+        positions_table.to_csv(positions_file, index=False, lineterminator="\n")
+        allocation_table.to_csv(allocation_file, index=False, lineterminator="\n")
 
         status, details = screen(
             allocation, config.get("target_allocation", {}), settings.get("screening")
         )
-        summary_path = outputs.get("summary_json") or str(
-            Path(outputs["allocation_csv"]).parent / "summary.json"
-        )
+        out_dir = Path(outputs["allocation_csv"]).parent
+        summary_path = outputs.get("summary_json") or str(out_dir / "summary.json")
         summary_file = write_summary(summary_path, screening_status=status, details=details)
-
-        return record_outputs(
-            cfg, "portfolio", [positions_file, allocation_file, summary_file]
-        )
+        written = [positions_file, allocation_file, summary_file]
+        source = current_input_file()
+        if source is not None:  # no input file on the embed path: no report
+            html_path = outputs.get("report_html") or str(out_dir / "report.html")
+            written.append(write_html_report(
+                html_path,
+                title="Portfolio positions and allocation",
+                screening_status=status,
+                tables={"Allocation": allocation_table, "Positions": positions_table},
+                input_file=source,
+                details=details,
+                data_as_of=settings.get("prices_as_of"),
+            ))
+        return record_outputs(cfg, "portfolio", written)
