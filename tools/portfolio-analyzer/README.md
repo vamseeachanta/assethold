@@ -78,7 +78,8 @@ accounts:
 ```
 
 The engine derives each year's investment gain as `end − start − net_flow`.
-Give each account a nonblank text ID. Use finite real numbers for balances
+Give each account a unique, nonblank text ID. The dashboard reserves
+`combined` for the total across accounts. Use finite real numbers for balances
 and signed flows, and positive prices for quotes. The opening balance must
 be nonnegative. Use calendar dates without times for valuations, cash and
 flows. For `portfolio.as_of`, a quoted or unquoted ISO timestamp uses the

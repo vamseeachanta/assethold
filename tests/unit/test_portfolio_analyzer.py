@@ -32,6 +32,14 @@ def dashboard(
     return runpy.run_path(str(SCRIPT))
 
 
+@pytest.mark.parametrize("identifier", ["test", "combined"])
+def test_account_ids_cannot_overwrite_dashboard_entries(tmp_path, monkeypatch, identifier):
+    other = {"id": identifier, "year_end": {START: 0, END: 0}}
+    with pytest.raises(ValueError, match="account ID"):
+        dashboard(tmp_path, monkeypatch, {START: 0, END: 0}, {START: 10, END: 10}, others=[other])
+    assert not (tmp_path / "dash.html").exists()
+
+
 def test_opening_balance_and_date_bounds(tmp_path, monkeypatch):
     # 100 / 10 = 10 units. End 10 × 15 = 150. Opening flows already in balance.
     prices = {START: 10, END: 15, "2022-01-31": 20}

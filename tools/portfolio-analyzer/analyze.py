@@ -255,7 +255,13 @@ def build_account(acc):
     return result
 
 
-ACC = {a["id"]: build_account(a) for a in CFG["accounts"]}
+ACC = {}
+for member in CFG["accounts"]:
+    account = build_account(member)
+    aid = account["id"]
+    if aid == "combined" or aid in ACC:
+        raise ValueError("not available: duplicate or reserved account ID")
+    ACC[aid] = account
 ACC["combined"] = build_account({"id": "combined", "type": "all", "members": CFG["accounts"]})
 DATA = {"meta": {"owner": CFG["portfolio"]["owner"], "as_of": str(AS_OF),
                  "benchmark": BENCH, "cash_rate": CFG["benchmark"].get("cash_rate_apy")},

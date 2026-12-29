@@ -124,6 +124,35 @@ def test_partial_quotes_cannot_pass(tmp_path, quote):
     assert "not available" in csv and "Market Value" not in csv
 
 
+def test_router_validates_quotes_before_conversion(tmp_path):
+    # SYNTHETIC: 60 and 40 shares at the same price give 60% and 40%.
+    prices = {"AAA": np.int32(1), "BBB": np.int32(1)}
+    cfg = _cfg(tmp_path, {"AAA": 0.6, "BBB": 0.4}, prices=prices)
+    PortfolioWorkflow().router(cfg)
+    assert _summary(tmp_path)["screening_status"] == "PASS"
+    for invalid in (True, np.bool_(True), np.ma.masked, np.nan, np.inf, None,
+                    timedelta(days=1), np.timedelta64(1, "ns"), datetime(2021, 1, 5),
+                    np.datetime64("2021-01-05"), 1j, np.complex128(1), "bad", "1"):
+        prices["BBB"] = invalid
+        PortfolioWorkflow().router(cfg)
+        summary = _summary(tmp_path)
+        assert summary["screening_status"] == "FAIL"
+        assert "BBB" in summary["details"]["reasons"][0]
+
+
+def test_router_rejects_coerced_dates_and_thresholds(tmp_path):
+    cfg = _cfg(tmp_path, {"AAA": 0.6, "BBB": 0.4})
+    settings = cfg["portfolio"]
+    for changes in ({"as_of": 20260106}, {"prices_as_of": np.datetime64("2026-01-06")},
+                    {"screening": {"allocation_tolerance_pct": True}}):
+        PortfolioWorkflow().router({**cfg, "portfolio": {**settings, **changes}})
+        assert _summary(tmp_path)["screening_status"] == "FAIL"
+    with (tmp_path / "targets.yml").open("a", encoding="utf-8") as targets:
+        targets.write("trim_rules: {threshold_pct: true}\n")
+    PortfolioWorkflow().router(cfg)
+    assert _summary(tmp_path)["screening_status"] == "FAIL"
+
+
 def test_stale_offline_quotes_cannot_pass(tmp_path):
     # SYNTHETIC prices must be fresh on the valuation date, after both buys.
     cfg = _cfg(tmp_path, {"AAA": 0.6, "BBB": 0.4})
