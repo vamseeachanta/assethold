@@ -20,11 +20,11 @@ Use your own data: copy `config.example.yaml` to `config.yaml`, edit it, run
 `python analyze.py config.yaml`.
 
 ## What you get
-- **You vs. the index** — your value vs. the *same dated deposits* put into the
-  benchmark (the fair comparison for irregular contributions), + working-capital
+- **You vs. the index** — your value vs. the same opening capital and subsequent
+  cash flows in the benchmark, + working-capital
   step and deposit/withdrawal markers.
 - **Money-flow waterfall** — start → +deposits → −withdrawals → +gains → end.
-- **Returns by year** — TWR (how the picks did) vs. XIRR (what your dollars earned).
+- **Returns by year** — estimated time-weighted return and annual money-weighted return.
 - **New money vs. appreciation**, **cash on sidelines**, **drawdown**.
 - Account toggle (each account + combined). Self-contained ECharts (vendored).
 
@@ -48,7 +48,8 @@ sha256sum dashboard.html
 # compare against expected_output.sha256 (must match exactly)
 ```
 
-Requirements: Python 3.8+, PyYAML. (Float math, `json` output, and `round()` are
+Run from this checkout with Python 3.8+ and PyYAML. The dashboard imports
+`src/assethold/returns.py` directly. (Float math, `json` output, and `round()` are
 stable across these; the vendored `echarts.min.js` is byte-pinned.)
 
 ## Files
@@ -76,8 +77,45 @@ accounts:
       - { date: 2020-01-15, amount: 15000 }
 ```
 
-The engine **derives** each year's investment gain = `end − start − net_flow`, so
-you only supply values, cash, and dated flows.
+The engine derives each year's investment gain as `end − start − net_flow`.
+Give each account a unique, nonblank text ID. The dashboard reserves
+`combined` for the total across accounts. Use finite real numbers for balances
+and signed flows, and positive prices for quotes. The opening balance must
+be nonnegative. Use calendar dates without times for valuations, cash and
+flows. For `portfolio.as_of`, a quoted or unquoted ISO timestamp uses the
+calendar date as written. Cash figures require an explicit `cash` entry for
+the year. The combined view has no cash schedule, so its cash share is
+unavailable.
 
 > Mode B (auto-parse raw broker transaction/statement exports, plus a per-stock
 > drilldown) is the planned extension — see issue #67.
+
+## Calculation basis
+
+The first balance includes transactions on that date. The benchmark nets
+subsequent flows by date through the final valuation. It trades each net
+amount at the latest close on or before that date. The benchmark adds the
+members' opening balances as exact fractions of their decimal amounts and
+uses the same arithmetic for flows and prices. A full withdrawal leaves
+zero even in the combined view. A withdrawal above the available value
+makes the comparison unavailable.
+
+The frozen monthly file must cover the last completed calendar month,
+including the valuation month on its final day. A close up to three days
+before month-end allows for closures. Missing or stale prices suppress the
+comparison.
+
+[XIRR](https://support.microsoft.com/en-us/excel/functions/xirr-function)
+uses actual days over 365. The solver returns one bracketed root. Cash flows
+that change sign repeatedly can have several valid rates.
+
+Annual time-weighted returns are
+[Modified Dietz estimates](https://www.gipsstandards.org/standards/gips-standards-for-firms/gips-standards-handbook-for-firms/)
+with end-of-day cash flows. Lifetime TWR links all annual estimates
+geometrically. A year without positive weighted capital has no defined
+return, so lifetime TWR, drawdown and volatility are unavailable. Combined
+results require matching valuation dates ending on `portfolio.as_of`.
+
+## Continual improvement
+
+- Support valuations at every external cash flow for exact time-weighted returns.

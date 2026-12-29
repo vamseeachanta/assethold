@@ -37,6 +37,7 @@ CSVs via the loaders already provided by :mod:`assethold.projection`.
 
 Public API
 ----------
+xirr                       -- Money-weighted annual return from dated flows
 time_weighted_return       -- Geometric TWR over a return series
 cumulative_returns         -- Per-step cumulative return Series
 annualized_return          -- Geometric-mean annualised return
@@ -57,6 +58,7 @@ import numpy as np
 import pandas as pd
 
 # Reuse existing, tested helpers — do NOT duplicate.
+from assethold.returns import time_weighted_return as time_weighted_return, xirr as xirr
 from assethold.risk_metrics import (
     max_drawdown,
     max_drawdown_with_dates,
@@ -119,33 +121,14 @@ class BenchmarkComparison:
 
 def _validate_returns(returns: pd.Series, label: str = "returns") -> None:
     if returns is None or len(returns) == 0:
-        raise ValueError(f"{label} must not be empty")
+        raise ValueError(f"not available: {label} must not be empty")
+    if pd.isna(returns).any() or not np.isfinite(returns).all():
+        raise ValueError(f"not available: missing or non-finite {label}")
 
 
 # ---------------------------------------------------------------------------
 # Core return metrics
 # ---------------------------------------------------------------------------
-
-def time_weighted_return(returns: pd.Series) -> float:
-    """Time-weighted return: geometric linking of period returns.
-
-    TWR = prod_t (1 + r_t) - 1.
-
-    Parameters
-    ----------
-    returns:
-        Per-period (e.g. daily) *simple* return series. NaNs are dropped.
-
-    Returns
-    -------
-    float
-        Total time-weighted return over the whole series (0.0 == flat).
-    """
-    _validate_returns(returns, "returns")
-    r = pd.Series(returns).dropna()
-    _validate_returns(r, "returns")
-    return float(np.prod(1.0 + r.values) - 1.0)
-
 
 def cumulative_returns(returns: pd.Series) -> pd.Series:
     """Per-step cumulative return series: cumprod(1 + r) - 1.
@@ -153,8 +136,7 @@ def cumulative_returns(returns: pd.Series) -> pd.Series:
     The last value equals :func:`time_weighted_return`. Index is preserved.
     """
     _validate_returns(returns, "returns")
-    r = pd.Series(returns).dropna()
-    _validate_returns(r, "returns")
+    r = pd.Series(returns)
     cum = (1.0 + r).cumprod() - 1.0
     cum.name = getattr(returns, "name", None) or "cumulative_return"
     return cum
@@ -171,12 +153,9 @@ def annualized_return(
     sample is scaled up to an annual figure.
     """
     _validate_returns(returns, "returns")
-    r = pd.Series(returns).dropna()
-    _validate_returns(r, "returns")
+    r = pd.Series(returns)
     twr = time_weighted_return(r)
     n = len(r)
-    if n == 0:
-        raise ValueError("returns must not be empty")
     return float((1.0 + twr) ** (periods / n) - 1.0)
 
 
@@ -195,8 +174,7 @@ def performance_summary(
     rather than raising (keeps the summary usable for flat series).
     """
     _validate_returns(returns, "returns")
-    r = pd.Series(returns).dropna()
-    _validate_returns(r, "returns")
+    r = pd.Series(returns)
     try:
         sharpe = sharpe_ratio(r, risk_free_rate=risk_free_rate, periods=periods)
     except ValueError:
@@ -265,8 +243,8 @@ def benchmark_comparison(
     excess = p_cum - b_cum
     excess.name = f"{portfolio_name}_minus_{benchmark_name}"
 
-    p_twr = float(np.prod(1.0 + p.values) - 1.0)
-    b_twr = float(np.prod(1.0 + b.values) - 1.0)
+    p_twr = time_weighted_return(p)
+    b_twr = time_weighted_return(b)
 
     return BenchmarkComparison(
         portfolio_name=portfolio_name,

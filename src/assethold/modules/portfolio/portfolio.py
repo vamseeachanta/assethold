@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date
-from math import isfinite
 from pathlib import Path
 
 import pandas as pd
@@ -19,11 +18,13 @@ from assethold.portfolio.allocation import (
     AllocationRow,
     allocation_to_dataframe,
     compute_allocation,
+    quote_issue,
 )
 from assethold.portfolio.ingest import load_config
-from assethold.portfolio.ledger import Ledger, check_freshness
+from assethold.portfolio.ledger import Ledger
 from assethold.portfolio.positions import positions_to_dataframe
 from assethold.portfolio.sector_tracker import SectorTracker
+from assethold.returns import amount
 
 
 # Lenient default of the optional ``screening:`` block (plan in issue #29).
@@ -39,7 +40,7 @@ def screen(
 ) -> tuple[str, dict]:
     """Return the screening verdict and its details for an allocation.
 
-    FAIL when the target weights do not sum to 1 or no position is priced
+    FAIL when the target weights do not sum to 1 or a holding is unpriced
     (invalid input). FLAG when any symbol's current weight differs from its
     target by more than ``allocation_tolerance_pct`` percentage points in either
     direction; otherwise PASS. The drift is the allocation's ``delta_pct``.
@@ -53,15 +54,24 @@ def screen(
     if abs(target_sum - 1.0) > TARGET_SUM_TOLERANCE:
         fail_reasons.append(f"target weights sum to {round(target_sum, 6)}, not 1")
     if not allocation:
-        fail_reasons.append("no priced position: allocation is empty")
+        fail_reasons.append("not available: no priced position")
+
+    unavailable = list(dict.fromkeys(row.signal for row in allocation if row.delta_pct is None))
+    if unavailable:
+        return "FAIL", {
+            "max_abs_drift_pct": None,
+            "drift_pct": {},
+            "thresholds": {"allocation_tolerance_pct": tolerance},
+            "reasons": fail_reasons + unavailable,
+        }
 
     drift_reasons = [
         f"{row.symbol} drifts {row.delta_pct} pct points from target (tolerance {tolerance})"
         for row in allocation
-        if abs(row.delta_pct) > tolerance
+        if row.delta_pct is not None and abs(row.delta_pct) > tolerance
     ]
     details = {
-        "max_abs_drift_pct": max((abs(r.delta_pct) for r in allocation), default=None),
+        "max_abs_drift_pct": max((abs(r.delta_pct) for r in allocation if r.delta_pct is not None), default=None),
         "drift_pct": {row.symbol: row.delta_pct for row in allocation},
         "thresholds": {"allocation_tolerance_pct": tolerance},
         "reasons": fail_reasons or drift_reasons,
@@ -72,34 +82,54 @@ def screen(
 
 
 def _evaluate(settings: dict) -> tuple[pd.DataFrame, pd.DataFrame, str, dict]:
+    """Evaluate a portfolio mapping with ledger paths and dated, offline quotes.
+
+    Dates are calendar dates or ISO date strings. Weights and thresholds are
+    finite reals. A holding without a positive finite real quote fails screening.
+    """
+    if not isinstance(settings, dict):
+        raise ValueError("not available: invalid portfolio settings")
     config = load_config(Path(settings["targets"]))
     targets = config.get("target_allocation") if isinstance(config, dict) else None
-    if not isinstance(targets, dict) or not targets or not all(isfinite(float(w)) for w in targets.values()):
+    if not isinstance(targets, dict) or not targets:
         raise ValueError("not available: missing or invalid target weights")
-    as_of = date.fromisoformat(str(settings.get("as_of", date.today())))
+    as_of = settings.get("as_of", date.today())
+    if isinstance(as_of, str):
+        as_of = date.fromisoformat(as_of)
+    if type(as_of) is not date:
+        raise ValueError("not available: invalid valuation date")
     ledger = Ledger.load(Path(settings["data_dir"]), config, as_of=as_of)
     positions = ledger.positions()
     if any(p.shares and p.symbol != "CASH" for p in positions.values()):
-        if not settings.get("prices_as_of"):
+        stamp = settings.get("prices_as_of")
+        if stamp is None:
             raise ValueError("not available: missing price date")
-        stamp = date.fromisoformat(str(settings["prices_as_of"]))
-        check_freshness(stamp, as_of, "market prices")
-        if stamp > as_of:
-            raise ValueError("not available: market prices postdate valuation")
+        if isinstance(stamp, str):
+            stamp = date.fromisoformat(stamp)
+        issue = quote_issue(stamp, as_of)
+        if issue:
+            raise ValueError(f"not available: {issue}")
     quotes = settings.get("prices", {})
     if not isinstance(quotes, dict):
         raise ValueError("not available: missing or invalid market prices")
-    prices = {symbol: float(price) for symbol, price in quotes.items()}
-    trim_pct = float(config.get("trim_rules", {}).get("threshold_pct", 5.0))
-    allocation = compute_allocation(positions, targets, prices=prices, trim_threshold_pct=trim_pct)
+    # Keep the original scalar types for compute_allocation's validation.
+    trim_rules = section(config, "trim_rules") if "trim_rules" in config else {}
+    trim_pct = trim_rules.get("threshold_pct", 5.0)
+    allocation = compute_allocation(positions, targets, prices=quotes, trim_threshold_pct=trim_pct)
     if not allocation:
         raise ValueError("not available: no priced positions")
-    status, details = screen(allocation, targets, settings.get("screening"))
+    screening = section(settings, "screening") if "screening" in settings else {}
+    if "allocation_tolerance_pct" in screening:
+        amount(screening["allocation_tolerance_pct"], "allocation tolerance")
+    status, details = screen(allocation, targets, screening)
+    values = {r.symbol: r.market_value for r in allocation if r.market_value is not None}
+    if len(values) != len(allocation):
+        unavailable = pd.DataFrame({"status": details["reasons"]})
+        return unavailable, unavailable, status, details
     if "sectors" in settings:
         if not isinstance(settings["sectors"], dict):
             raise ValueError("not available: missing sector classifications")
         # A supplied map keeps the workflow entirely offline.
-        values = {r.symbol: r.market_value for r in allocation}
         breakdown = SectorTracker().build_breakdown(values, sectors=settings["sectors"])
         details["sector_values"] = breakdown.sector_values
     return positions_to_dataframe(positions), allocation_to_dataframe(allocation), status, details

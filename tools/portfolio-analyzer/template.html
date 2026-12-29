@@ -26,9 +26,10 @@ h2{font-size:15px;margin:28px 0 4px;border-bottom:2px solid var(--g);padding-bot
 
 <div class="acct-bar" id="acctbar"></div>
 <div class="cards" id="cards"></div>
+<div class="sub" id="issues" role="status"></div>
 
-<h2>You vs. just buying the index (__BENCH__)</h2>
-<div class="cap">Green = your value. Gold = the <b>same dated deposits put into __BENCH__</b> (the dollar-matched clone — fair benchmark for irregular contributions). Grey step = working capital (money in). ▲ deposits / ▼ withdrawals.</div>
+<h2>Portfolio and benchmark (__BENCH__)</h2>
+<div class="cap">Green = your value. Gold = the <b>opening balance and subsequent cash flows</b> valued using __BENCH__. Grey step = working capital (money in). ▲ deposits / ▼ withdrawals.</div>
 <div class="chart" id="vsbench" style="height:370px"></div>
 
 <h2>Where the money went (lifetime money-flow)</h2>
@@ -36,16 +37,16 @@ h2{font-size:15px;margin:28px 0 4px;border-bottom:2px solid var(--g);padding-bot
 <div class="chart" id="waterfall"></div>
 
 <div class="grid2">
-<div><h2>Returns by year</h2><div class="cap">TWR = how the picks did · XIRR = what your dollars earned.</div><div class="chart" id="returns"></div></div>
+<div><h2>Returns by year</h2><div class="cap">TWR estimates time-weighted performance · XIRR measures annual money-weighted performance.</div><div class="chart" id="returns"></div></div>
 <div><h2>New money vs. appreciation</h2><div class="cap">Each year in dollars: blue = money you added, green/red = investment gain/loss.</div><div class="chart" id="decomp"></div></div>
 </div>
 
 <div class="grid2">
 <div id="cashwrap"><h2>Capital at work vs. cash on sidelines</h2><div class="cap">Green = invested, gold = idle cash, red line = cash %.</div><div class="chart" id="cash"></div></div>
-<div><h2>Drawdown</h2><div class="cap">How far below the prior peak — the worst dips you lived through.</div><div class="chart" id="drawdown"></div></div>
+<div><h2>Drawdown</h2><div class="cap">Decline from the prior peak at annual observations.</div><div class="chart" id="drawdown"></div></div>
 </div>
 
-<div class="sub" style="margin-top:26px">Method: XIRR (money-weighted) + TWR (time-weighted, Modified Dietz); benchmark clone replays each dated flow into __BENCH__ at that date's price (total return); risk at annual resolution. Deterministic: no network, no clock, no randomness — same config + frozen prices ⇒ identical output. See README.md.</div>
+<div class="sub" style="margin-top:26px">Annual returns use Modified Dietz to estimate performance between valuations. Lifetime TWR links these estimates geometrically. XIRR uses actual days over 365. The benchmark uses the most recent frozen close on or before each date, requiring the latest completed month-end within three calendar days for closures. Risk uses annual observations.</div>
 
 <script>/*__ECHARTS__*/</script>
 <script>window.__DATA__ = /*__DATA__*/;</script>
