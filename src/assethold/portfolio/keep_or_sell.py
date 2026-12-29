@@ -1,6 +1,7 @@
 """Compare year-end cash flows with reinvesting today's net proceeds, offline."""
 from __future__ import annotations
 
+import math
 from datetime import date
 
 import numpy as np
@@ -9,8 +10,11 @@ from assethold.modules.asset_value.anchors import METHODS, _finite, _rate, fishe
 from assethold.modules.asset_value.projection import building_block_real_return
 from assethold.portfolio.holding_review import check_currency, evidence_is_current
 
-# Allow floating-point noise at the interest and tax-basis limits only.
-MONEY_TOLERANCE = 1e-9
+# Allow floating-point noise at the interest and tax-basis limits only. The allowance
+# grows with the amount (about 450 float steps), so one cent is still caught below
+# 100 billion currency units: 1e-13 x 1e11 = 0.01.
+MONEY_REL_TOLERANCE = 1e-13
+MONEY_ABS_TOLERANCE = 1e-9
 CASES = ("base", "bad")
 NOTICE = "A calculation from your own inputs, not investment or tax advice."
 EVIDENCE = {"source": "text", "as_of": "date", "max_age_days": "days"}
@@ -117,6 +121,12 @@ def _case(case, prefix, issues, years, inflation):
     gap = row["price_vs_anchor_pct"] / 100
     real = building_block_real_return(0, growth, gap, years)
     return (1 + real) * (1 + inflation) - 1
+
+
+def _short(amount, limit):
+    """True when amount falls below limit by more than rounding noise."""
+    return amount < limit and not math.isclose(
+        amount, limit, rel_tol=MONEY_REL_TOLERANCE, abs_tol=MONEY_ABS_TOLERANCE)
 
 
 def _sale(h, value, debt, depreciation):
@@ -260,10 +270,10 @@ def keep_or_sell(spec: dict) -> dict:
         row = dict(name=name or f"Holding {index}", issues=issues, days_to_cash=h.get("days_to_cash"),
                    base=None, bad=None)
         if not issues:
-            if h["loan_payment"] + MONEY_TOLERANCE < h["debt"] * h["loan_rate"]:
+            if _short(h["loan_payment"], h["debt"] * h["loan_rate"]):
                 raise ValueError("Loan payment must cover interest")
             total = h["depreciation_taken"] + years * h["yearly_depreciation"]
-            if total > h["tax_basis"] + MONEY_TOLERANCE:
+            if _short(h["tax_basis"], total):
                 raise ValueError("Depreciation exceeds the tax basis")
             for k in CASES:
                 row[k] = _calculate(h, h[k], years, growth[k], rates["inflation"], rates["other_use"])

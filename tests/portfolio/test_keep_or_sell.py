@@ -232,6 +232,37 @@ def test_depreciation_at_basis_and_one_cent_over(spec):
         keep_or_sell(spec)
 
 
+@pytest.mark.parametrize("update,total,limit", [
+    (dict(value=200000000, tax_basis=150000000, debt=140000000, loan_rate=.14,
+          loan_payment=19600000), 140000000 * .14, 19600000),
+    (dict(currency="KRW", value=560000000, tax_basis=280000000, depreciation_taken=0,
+          yearly_depreciation=0, debt=280000000, loan_rate=.07, loan_payment=19600000),
+     280000000 * .07, 19600000),
+])
+def test_large_exact_interest_and_one_cent_short(spec, update, total, limit):
+    # The float product misses the exact interest; the check must still pass it.
+    assert total != limit
+    building = spec["holdings"][3]
+    spec["holdings"] = [building]
+    building.update(update)
+    assert keep_or_sell(spec)["rows"][0]["base"]["loan_left"] == update["debt"]
+    building["loan_payment"] = limit - .01
+    with pytest.raises(ValueError, match="cover interest"):
+        keep_or_sell(spec)
+
+
+def test_large_depreciation_at_basis_and_one_cent_over(spec):
+    building = spec["holdings"][3]
+    spec.update(years=7, holdings=[building])
+    building.update(tax_basis=16779503.47, depreciation_taken=.10,
+                    yearly_depreciation=2397071.91, value=20000000)
+    assert .10 + 7 * 2397071.91 != 16779503.47
+    assert keep_or_sell(spec)["ranked"]
+    building["tax_basis"] = 16779503.46
+    with pytest.raises(ValueError, match="exceeds the tax basis"):
+        keep_or_sell(spec)
+
+
 def test_numpy_inputs_and_missing_payment_column(spec):
     expected = keep_or_sell(spec)
     spec["years"] = np.int32(10)
