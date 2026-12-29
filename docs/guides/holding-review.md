@@ -12,9 +12,9 @@ From the repository root, the offline command is
 python -m assethold examples/workflows/keep-or-sell/input.yml
 ```
 
-The registered workflow is `keep-or-sell-offline`. Its `outputs` folder holds `report.html` and `summary.json`. The page opens offline. The JSON includes the inputs, annual cash, final proceeds and outstanding loan under `details`. A positive **keep minus sell** means keeping leaves more at the end, in today's money. Days to cash measure the wait for proceeds today and do not shift the annual flows.
+The registered workflow is `keep-or-sell-offline`. Its `outputs` folder holds `report.html` and `summary.json`. The page opens offline. The JSON includes the inputs, annual cash, final proceeds and outstanding loan under `details`. The page rounds money to whole units and returns to one decimal place. The JSON keeps the full figures. A positive **keep minus sell** means keeping leaves more at the end, in today's money. Days to cash measure the wait for proceeds today and do not shift the annual flows.
 
-The table orders complete holdings by base yearly return after inflation, costs and tax. A missing or stale input leaves both cases blank for that holding and the whole table in file order. The same order applies if a base return is unavailable. PASS means all rates could be calculated, FLAG means a rate is unavailable and FAIL means inputs are missing or stale. These checks concern the calculation only.
+The table orders complete holdings by base yearly return after inflation, costs and tax. A missing or stale input replaces both cases for that holding with dashes and a reason in the same row. The table then stays in file order. The same order applies if a base return is unavailable. PASS means all rates could be calculated, FLAG means a rate is unavailable and FAIL means inputs are missing or stale. These checks concern the calculation only.
 
 ### Inputs
 
@@ -36,7 +36,9 @@ The example's `portfolio.keep_or_sell` block is the complete input. The workflow
 
 Sale proceeds after costs less the basis adjusted for depreciation give the gain. Positive gains up to depreciation taken use the recapture rate. The rest uses the gain rate. Sale tax and outstanding debt reduce proceeds. Annual tax applies to positive income less running costs, interest and depreciation. There is no tax relief on losses. Negative cash still counts. Payments cover at least interest and stop at payoff. Total depreciation cannot exceed the original basis.
 
-The yearly return discounts annual cash and the final sale back to today's proceeds. It is also the nominal break-even return elsewhere. Zero or negative proceeds today, or no later positive flow, leave the return undefined. The sign check starts with the negative of today's proceeds and combines the last year's cash with exit proceeds. With more than one sign change the page reports only the money difference for that case. In the SYNTHETIC building's bad case, years 8 and 9 are negative before a positive final payment.
+The yearly return discounts annual cash and the final sale back to today's proceeds. It is also the nominal break-even return elsewhere. Zero or negative proceeds today, or no later positive flow, leave the return undefined. The sign check starts with the negative of today's proceeds and combines the last year's cash with exit proceeds. One sign change gives a single return, found by bisection. More changes call for counting the distinct positive roots of the balance polynomial in `1 + return`. We remove trailing zeros to exclude a return of −100%. SymPy isolates the remaining roots in disjoint intervals using rational arithmetic. A repeated root counts once. With no positive root or several, the row explains why it shows only the money difference for that case.
+
+In the SYNTHETIC building's bad case, years 8 and 9 are negative before a positive final payment. There is just one break-even rate, **1.6624%** a year, or **−0.8172%** after inflation. At 4% elsewhere, keeping leaves **$109,372 less** in today's dollars.
 
 The calculation uses year-end cash flows and one rate per tax type. It excludes 1031 exchanges, step-ups in basis, state tax rules and refinancing.
 

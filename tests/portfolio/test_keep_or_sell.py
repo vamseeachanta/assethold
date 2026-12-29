@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from assethold.modules.asset_value.projection import project
-from assethold.portfolio.keep_or_sell import keep_or_sell
+from assethold.portfolio.keep_or_sell import _break_even, keep_or_sell
 
 
 @pytest.fixture
@@ -50,13 +50,31 @@ def test_bad_building_multiple_sign_changes(spec):
     assert round(case["cash_at_end"], 2) == 540543.48
     assert round(case["loan_left"], 2) == 219745.05
     assert round(case["keep_minus_sell"], 2) == -109372.14
-    # The desk's root fits to quoted precision, but the sign rule suppresses it.
-    factor = 1.016624
-    pv = sum(c / factor**t for t, c in enumerate(case["annual_cash"], 1)) + case["cash_at_end"] / factor**10
-    assert pv == pytest.approx(487500, abs=3)
-    assert round((factor / 1.025 - 1) * 100, 4) == -.8172
-    assert case["yearly_return"] is case["real_return"] is case["break_even"] is None
-    assert "No single return" in case["reason"]
+    assert case["reason"] is None
+    assert round(case["yearly_return"] * 100, 4) == 1.6624
+    assert round(case["real_return"] * 100, 4) == -.8172
+    assert case["break_even"] == case["yearly_return"]
+    spec["other_use"]["rate"] = case["break_even"]
+    assert keep_or_sell(spec)["rows"][0]["bad"]["keep_minus_sell"] == pytest.approx(0, abs=1e-7)
+
+
+def test_two_distinct_returns():
+    # -100(x - 1.1)(x - 1.2). An extra zero year adds only the excluded root x = 0.
+    for flows in ([-100, 230, -132], [-100, 230, -132, 0]):
+        rate, reason = _break_even(flows)
+        assert rate is None and "more than one rate" in reason
+
+
+def test_double_root_counts_once():
+    # -100x(x - 1.1)^2 touches zero without crossing it at the valid root.
+    rate, reason = _break_even([-100, 220, -121, 0])
+    assert rate == pytest.approx(.10) and reason is None
+
+
+def test_multiple_sign_changes_without_a_return():
+    # -100(x - 1.1)^2 - 1 is strictly negative.
+    rate, reason = _break_even([-100, 220, -122])
+    assert rate is None and "No yearly return" in reason
 
 
 def test_loss_partial_recapture_and_early_payoff(spec):

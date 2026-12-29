@@ -41,7 +41,8 @@ def _fields(data, rules, issues, prefix=""):
     """Collect absent values separately from malformed values, including YAML scalars."""
     for key, rule in rules.items():
         value = data.get(key)
-        label = prefix + LABELS.get(key, key.replace("_", " "))
+        field = LABELS.get(key, key.replace("_", " "))
+        label = f"{field} in the {prefix}case" if prefix.strip() in CASES else prefix + field
         if _missing(value):
             issues.append("Missing " + label)
         elif rule == "text":
@@ -123,15 +124,27 @@ def _break_even(flows):
     changes = sum(a != b for a, b in zip(signs, signs[1:]))
     if not changes:
         return None, "No yearly return because there is no positive cash flow."
-    if changes > 1:
-        return None, "No single return because cash flows change sign more than once."
-
-    # Exactly one sign change gives one positive root in (1 + return).
     # Ignore trailing zeros for the root only, so a zero final flow is harmless.
     end = len(flows)
     while not flows[end - 1]:
         end -= 1
     flows = flows[:end]
+    if changes > 1:
+        # Isolate the distinct positive roots of the same polynomial as _balance.
+        # Rational(cash) preserves each input exactly. With x=0 removed above,
+        # each interval represents one valid factor, regardless of multiplicity.
+        from sympy import Poly, Rational, Symbol
+
+        polynomial = Poly.from_list([Rational(cash) for cash in flows], Symbol("x"))
+        roots = polynomial.intervals(inf=0, eps=Rational(1, 10**18))
+        if not roots:
+            return None, "No yearly return makes keeping and selling worth the same."
+        if len(roots) > 1:
+            return None, "No single return. Keeping and selling tie at more than one rate."
+        (left, right), _ = roots[0]
+        return float((left + right) / 2 - 1), None
+
+    # Exactly one sign change gives one positive root in (1 + return).
     low, high = 0.0, 1.0
     while _balance(flows, high) > 0:
         high = _finite("return factor", high * 2)

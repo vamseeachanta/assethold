@@ -111,7 +111,7 @@ class PortfolioWorkflow:
 
     def router(self, cfg: dict) -> dict:
         settings = section(cfg, "portfolio")
-        outputs = settings["outputs"]
+        outputs = section(settings, "outputs")
         if "keep_or_sell" in settings:
             return write_comparison(cfg, section(settings, "keep_or_sell"), outputs)
 

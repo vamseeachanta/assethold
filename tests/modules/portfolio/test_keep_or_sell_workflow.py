@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from bs4 import BeautifulSoup
 
 from assethold.engine import engine
 
@@ -33,11 +34,19 @@ def test_comparison_reports(tmp_path, monkeypatch, incomplete):
     assert "A calculation from your own inputs, not investment or tax advice." in page
     assert "Continual improvement" in page and "How it is calculated" in page
     if incomplete:
-        assert data["screening_status"] == "FAIL" and "Missing bad income growth" in page
+        deposit = BeautifulSoup(page, "html.parser").find(string="Deposit")
+        assert data["screening_status"] == "FAIL"
+        assert deposit is not None
+        row = deposit.find_parent("tr").get_text()
+        assert "—" in row and "Missing income growth in the bad case" in row
         assert "no ranking" in page and "Highest" not in page
     else:
-        assert data["screening_status"] == "FLAG" and "No single return" in page
-        assert "7.6801%" in page and "+370,176.00" in page and "10.3721%" in page
+        assert data["screening_status"] == "PASS" and "—" not in page
+        assert "7.7%" in page and "+$370,176" in page and "10.4%" in page
+        assert "-0.8%" in page and "1.7%" in page and "370,176.00" not in page
+        building = details["rows"][0]
+        assert building["base"]["keep_minus_sell"] == pytest.approx(370175.996357, abs=1e-6)
+        assert round(building["bad"]["real_return"] * 100, 4) == -.8172
 
 
 def test_break_even_reads_as_a_tie(tmp_path):
@@ -51,4 +60,26 @@ def test_break_even_reads_as_a_tie(tmp_path):
     output = engine(cfg=cfg, embed=True, root_folder=str(tmp_path))["outputs"]["portfolio"]
     page = Path(output[1]).read_text(encoding="utf-8")
     assert "the same amount in the base case" in page
-    assert ">0.00</td>" in page
+    assert ">$0</td>" in page
+
+
+def test_missing_rates_explained_in_their_row(tmp_path):
+    cfg = yaml.safe_load(Path("examples/workflows/keep-or-sell/input.yml").read_text())
+    spec = cfg["portfolio"]["keep_or_sell"]
+    cash = spec["holdings"][2]
+    spec.update(years=2, holdings=[cash])
+    # With a $100 sale, doubling expenses gives -100, 230, -132 or -100, 220, -122.
+    cash.update(value=100, tax_basis=100, income_tax=0)
+    cash["base"].update(income=692, costs=462, cost_growth=1)
+    cash["bad"].update(income=662, costs=442, cost_growth=1)
+    output = engine(cfg=cfg, embed=True, root_folder=str(tmp_path))["outputs"]["portfolio"]
+    data = json.loads(Path(output[0]).read_text())
+    assert data["screening_status"] == "FLAG"
+    row = BeautifulSoup(Path(output[1]).read_text(), "html.parser").select_one("tbody tr")
+    assert row.get_text().count("—") == 4
+    assert "Base case" in row.text and "No single return" in row.text
+    assert "Bad case" in row.text and "No yearly return" in row.text
+    for key in ("base", "bad"):
+        case = data["details"]["rows"][0][key]
+        assert case["yearly_return"] is case["real_return"] is case["break_even"] is None
+        assert case["keep_minus_sell"] is not None
