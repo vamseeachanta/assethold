@@ -23,16 +23,11 @@ dictitems:
     ticker: XOM
   Analysis:
     basename: stocks
-    analysis_root_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\portfolio
     file_name: portfolio_AI
     file_name_for_overwrite: portfolio_AI
-    result_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\portfolio\results
-    log_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\portfolio\logs
     start_time: 2025-01-01 12:44:59.386021
     cfg_array_file_names: ~
     DefaultInputFile: ~
-    CustomInputFile: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\portfolio\portfolio_AI.yml
-    fe_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\portfolio\results
   stocks:
     data:
       status:

@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 Tests for valuation.py — Weighted spatial factor valuation model.
 TDD: red → green → refactor
@@ -27,11 +28,11 @@ from assethold.property.market_data import (
 @pytest.fixture()
 def sample_property():
     return Property(
-        address="123 Main St, Houston, TX 77001",
-        lat=29.7604,
-        lon=-95.3698,
-        county="Harris",
-        state="TX",
+        address="Demo Site A",
+        lat=1.0,
+        lon=-2.0,
+        county="Example",
+        state="XX",
         building_sqft=2000,
         property_type=PropertyType.RESIDENTIAL,
         assessed_value=320000.0,
@@ -61,9 +62,9 @@ def good_spatial_factors():
 @pytest.fixture()
 def market_data_with_comps():
     comps = [
-        ComparableSale("A", 29.761, -95.370, 300000.0, "2025-01-01", 1950, 200.0),
-        ComparableSale("B", 29.762, -95.369, 330000.0, "2025-02-01", 2050, 350.0),
-        ComparableSale("C", 29.763, -95.368, 315000.0, "2025-03-01", 2000, 480.0),
+        ComparableSale("A", 1.001, -2.0, 300000.0, "2025-01-01", 1950, 200.0),
+        ComparableSale("B", 1.002, -1.999, 330000.0, "2025-02-01", 2050, 350.0),
+        ComparableSale("C", 1.003, -1.998, 315000.0, "2025-03-01", 2000, 480.0),
     ]
     return MarketDataResult(
         assessed_value=320000.0,

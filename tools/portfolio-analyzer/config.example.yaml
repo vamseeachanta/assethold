@@ -1,5 +1,5 @@
 # ============================================================================
-# Portfolio Returns Analyzer — EXAMPLE CONFIG  (100% HYPOTHETICAL DATA)
+# SYNTHETIC portfolio example
 # Edit a copy of this for your own portfolio. `python analyze.py config.yaml`
 # emits a single self-contained dashboard.html. No personal data in this repo.
 # ============================================================================

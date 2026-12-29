@@ -19,16 +19,11 @@ dictitems:
     ticker: WMT
   Analysis:
     basename: stock
-    analysis_root_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\breakout
     file_name: breakout_WMT
     file_name_for_overwrite: breakout_WMT
-    result_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\breakout\results
-    log_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\breakout\logs
     start_time: 2024-11-21 10:08:43.160004
     cfg_array_file_names: ~
     DefaultInputFile: ~
-    CustomInputFile: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\breakout\breakout_WMT.yml
-    fe_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\breakout\results
   stock:
     data:
       status:

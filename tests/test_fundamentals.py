@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Tests for fundamentals scoring module (WRK-322).
 
 Covers: score_pe_ratio, score_pb_ratio, score_ev_ebitda, FundamentalsScorer,

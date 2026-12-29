@@ -1,6 +1,6 @@
 """Direct unit tests for ``assethold.portfolio.reports`` (#14).
 
-Every transaction below is SYNTHETIC: invented dates, quantities, prices and
+SYNTHETIC transactions use invented dates, quantities, prices and
 account numbers in the newer Fidelity export layout. Prices are stubbed, so
 no network call is made.
 """

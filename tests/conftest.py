@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 # ABOUTME: Pytest configuration and shared fixtures for assethold financial testing.
 # ABOUTME: Mocks heavy external dependencies and provides reusable financial data fixtures.
 

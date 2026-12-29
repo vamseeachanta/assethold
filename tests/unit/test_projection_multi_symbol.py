@@ -1,3 +1,4 @@
+# SYNTHETIC portfolio inputs.
 """Multi-symbol Monte Carlo paths from the covariance matrix (issue #13).
 
 Comparators are closed forms worked by hand or properties of the multivariate

@@ -1,5 +1,6 @@
 """Unit tests for earthwork fill and road-formation quantities.
 
+SYNTHETIC inputs include 9,000 ft² inside the fence and 56 ft of west frontage.
 The module's own docstring names three ways jobs of this size go wrong, and each
 is a way to under-order earth by an amount nobody notices until the site
 finishes below level. The tests below pin exactly those, because a numeric error
@@ -47,39 +48,42 @@ def test_module_doctests_all_pass():
 
 def test_fill_orders_more_than_the_finished_volume():
     """Earth is bought loose and ends up compacted; the order carries shrinkage."""
-    in_place = 7275 * 4.0
-    q = fill(7275, 4.0)
+    # 9,000 * 4 = 36,000 ft³ in place, times 1.12 = 40,320 ft³ loose.
+    in_place = 9000 * 4.0
+    q = fill(9000, 4.0)
     assert q.cft == pytest.approx(in_place * DEFAULT_EARTH_SHRINKAGE)
     assert q.cft > in_place
-    assert q.cft == pytest.approx(32592.0, abs=1.0)
+    assert q.cft == pytest.approx(40320.0, abs=1e-8)
 
 
 def test_ignoring_shrinkage_under_orders_by_a_material_margin():
     """Guards the trap: the shortfall only shows up when the site finishes low."""
-    shortfall = fill(7275, 4.0).cft - fill(7275, 4.0, shrinkage=1.0).cft
-    assert shortfall == pytest.approx(7275 * 4.0 * 0.12)
-    assert shortfall / fill(7275, 4.0).cft > 0.10  # >10% of the order
+    # 36,000 * 12% = 4,320 ft³, or 4,320 / 40,320 of the order.
+    shortfall = fill(9000, 4.0).cft - fill(9000, 4.0, shrinkage=1.0).cft
+    assert shortfall == pytest.approx(9000 * 4.0 * 0.12)
+    assert shortfall / fill(9000, 4.0).cft > 0.10  # >10% of the order
 
 
 def test_quantity_records_the_basis_it_was_computed_from():
     """An order quantity without its basis cannot be checked by anyone else."""
-    q = fill(7275, 4.0)
-    assert "7,275" in q.basis and "4" in q.basis and "1.12" in q.basis
+    q = fill(9000, 4.0)
+    assert "9,000" in q.basis and "4" in q.basis and "1.12" in q.basis
     assert q.shrinkage == DEFAULT_EARTH_SHRINKAGE
     assert q.label.startswith("Fill")
 
 
 def test_quantity_converts_to_cubic_metres_and_loads():
-    q = fill(7275, 4.0)
+    q = fill(9000, 4.0)
+    # 40,320 / 35.3146667 = 1,141.735 m³ and 40,320 / 100 = 403.2 loads.
     assert q.m3 == pytest.approx(cubic_metres(q.cft))
-    assert q.m3 == pytest.approx(922.9, abs=0.1)
+    assert q.m3 == pytest.approx(1141.7, abs=0.1)
     assert q.loads() == pytest.approx(q.cft / NOMINAL_TRAILER_CFT)
 
 
 def test_quantity_is_frozen():
     """An ordered quantity should not be mutated after it is recorded."""
     with pytest.raises(Exception):
-        fill(7275, 4.0).cft = 1.0  # type: ignore[misc]
+        fill(9000, 4.0).cft = 1.0  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------------------
@@ -93,11 +97,11 @@ def test_trailer_capacity_from_measured_dimensions():
 
 
 def test_smaller_trailer_materially_increases_the_load_count():
-    """An 80 cft trailer turns a 326-load job into 407 — 25% more haulage."""
-    nominal = loads(32592)
-    actual = loads(32592, trailer_cft=80)
-    assert nominal == pytest.approx(325.9, abs=0.1)
-    assert actual == pytest.approx(407.4, abs=0.1)
+    # 40,320 ft³ / 100 = 403.2 loads, or / 80 = 504 loads.
+    nominal = loads(40320)
+    actual = loads(40320, trailer_cft=80)
+    assert nominal == pytest.approx(403.2, abs=0.1)
+    assert actual == pytest.approx(504.0, abs=0.1)
     assert actual / nominal == pytest.approx(100 / 80)
 
 
@@ -161,20 +165,22 @@ def test_per_running_foot_is_consistent_with_road_formation():
 
 
 def test_road_length_table_turns_a_paced_run_into_a_load_count():
-    rows = road_length_table(58.0, runs_ft=(0, 50))
+    # Multiply 56 and 106 ft by 33 * 4.25 * 1.12 / 100 = 1.5708 earth
+    # loads/ft and 33 * 0.75 * 1.25 / 100 = 0.309375 gravel loads/ft.
+    rows = road_length_table(56.0, runs_ft=(0, 50))
     assert [r["run_ft"] for r in rows] == [0, 50]
-    assert rows[0]["total_length_ft"] == pytest.approx(58.0)
-    assert rows[1]["total_length_ft"] == pytest.approx(108.0)
-    assert round(rows[0]["earth_loads"]) == 91
-    assert round(rows[1]["earth_loads"]) == 170
-    assert round(rows[0]["gravel_loads"]) == 18
+    assert rows[0]["total_length_ft"] == pytest.approx(56.0)
+    assert rows[1]["total_length_ft"] == pytest.approx(106.0)
+    assert round(rows[0]["earth_loads"]) == 88
+    assert round(rows[1]["earth_loads"]) == 167
+    assert round(rows[0]["gravel_loads"]) == 17
     assert round(rows[1]["gravel_loads"]) == 33
 
 
 def test_road_length_table_respects_a_measured_trailer():
     """The table must not silently assume the nominal trailer."""
-    big = road_length_table(58.0, runs_ft=(0,))[0]
-    small = road_length_table(58.0, runs_ft=(0,), trailer_cft=80)[0]
+    big = road_length_table(56.0, runs_ft=(0,))[0]
+    small = road_length_table(56.0, runs_ft=(0,), trailer_cft=80)[0]
     assert small["earth_cft"] == pytest.approx(big["earth_cft"])  # volume unchanged
     assert small["earth_loads"] == pytest.approx(big["earth_loads"] * 100 / 80)
 
@@ -199,7 +205,8 @@ def test_compaction_layers_honours_a_stated_layer_thickness():
 
 def test_cubic_metres_conversion():
     assert cubic_metres(35.3146667) == pytest.approx(1.0)
-    assert cubic_metres(32592) == pytest.approx(922.9, abs=0.1)
+    # 40,320 / 35.3146667 = 1,141.735 m³.
+    assert cubic_metres(40320) == pytest.approx(1141.7, abs=0.1)
 
 
 def test_quantity_can_be_constructed_directly_and_stays_consistent():

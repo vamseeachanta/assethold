@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Offline tests for the market_alerts workflow (fixture provider, no network)."""
 from assethold.modules.market_alerts.marketdata import FixtureProvider, Quote, normalize_ticker
 from assethold.modules.market_alerts.market_alerts import MarketAlertsWorkflow

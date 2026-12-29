@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """Unit tests for the GIS Geocoder module.
 
 Tests address geocoding, bounding box computation, and graceful fallback
@@ -30,11 +31,11 @@ def geocoder() -> Geocoder:
 
 @pytest.fixture
 def mock_nominatim_location() -> MagicMock:
-    """Fake geopy location object simulating Houston TX downtown."""
+    """Fake geopy location object for the invented test grid."""
     loc = MagicMock()
-    loc.latitude = 29.7604
-    loc.longitude = -95.3698
-    loc.address = "1 Main Street, Houston, TX 77002, United States"
+    loc.latitude = 1.0
+    loc.longitude = -2.0
+    loc.address = "Demo Site A, Example Region"
     return loc
 
 
@@ -46,26 +47,26 @@ def mock_nominatim_location() -> MagicMock:
 class TestPropertyLocation:
     def test_centroid_returns_lat_lon_tuple(self) -> None:
         loc = PropertyLocation(
-            address="123 Test St",
-            latitude=29.76,
-            longitude=-95.37,
-            bounding_box=(29.74, 29.78, -95.39, -95.35),
+            address="Demo Site A",
+            latitude=1.0,
+            longitude=-2.0,
+            bounding_box=(0.98, 1.02, -2.02, -1.98),
         )
-        assert loc.centroid == (29.76, -95.37)
+        assert loc.centroid == (1.0, -2.0)
 
     def test_bbox_dict_has_expected_keys(self) -> None:
         loc = PropertyLocation(
-            address="123 Test St",
-            latitude=29.76,
-            longitude=-95.37,
-            bounding_box=(29.74, 29.78, -95.39, -95.35),
+            address="Demo Site A",
+            latitude=1.0,
+            longitude=-2.0,
+            bounding_box=(0.98, 1.02, -2.02, -1.98),
         )
         bbox = loc.bbox_dict
         assert set(bbox.keys()) == {"min_lat", "max_lat", "min_lon", "max_lon"}
-        assert bbox["min_lat"] == 29.74
-        assert bbox["max_lat"] == 29.78
-        assert bbox["min_lon"] == -95.39
-        assert bbox["max_lon"] == -95.35
+        assert bbox["min_lat"] == 0.98
+        assert bbox["max_lat"] == 1.02
+        assert bbox["min_lon"] == -2.02
+        assert bbox["max_lon"] == -1.98
 
     def test_buffer_km_default_is_two(self) -> None:
         loc = PropertyLocation(address="test", latitude=0.0, longitude=0.0)
@@ -79,23 +80,23 @@ class TestPropertyLocation:
 
 class TestGeocoderBoundingBox:
     def test_bounding_box_has_four_elements(self, geocoder: Geocoder) -> None:
-        bbox = geocoder.compute_bounding_box(lat=29.76, lon=-95.37)
+        bbox = geocoder.compute_bounding_box(lat=1.0, lon=-2.0)
         assert len(bbox) == 4
 
     def test_bounding_box_lat_range_correct(self, geocoder: Geocoder) -> None:
-        lat, lon = 29.76, -95.37
+        lat, lon = 1.0, -2.0
         min_lat, max_lat, min_lon, max_lon = geocoder.compute_bounding_box(lat, lon)
         assert min_lat < lat < max_lat
 
     def test_bounding_box_lon_range_correct(self, geocoder: Geocoder) -> None:
-        lat, lon = 29.76, -95.37
+        lat, lon = 1.0, -2.0
         min_lat, max_lat, min_lon, max_lon = geocoder.compute_bounding_box(lat, lon)
         assert min_lon < lon < max_lon
 
     def test_bounding_box_buffer_scales_proportionally(
         self, geocoder: Geocoder
     ) -> None:
-        lat, lon = 29.76, -95.37
+        lat, lon = 1.0, -2.0
         bbox_2km = geocoder.compute_bounding_box(lat, lon, buffer_km=2.0)
         bbox_4km = geocoder.compute_bounding_box(lat, lon, buffer_km=4.0)
         lat_span_2km = bbox_2km[1] - bbox_2km[0]
@@ -103,7 +104,7 @@ class TestGeocoderBoundingBox:
         assert pytest.approx(lat_span_4km / lat_span_2km, rel=0.02) == 2.0
 
     def test_bounding_box_is_symmetric_around_centre(self, geocoder: Geocoder) -> None:
-        lat, lon = 29.76, -95.37
+        lat, lon = 1.0, -2.0
         min_lat, max_lat, min_lon, max_lon = geocoder.compute_bounding_box(lat, lon)
         lat_centre = (min_lat + max_lat) / 2
         assert pytest.approx(lat_centre, abs=1e-6) == lat
@@ -117,7 +118,7 @@ class TestGeocoderBoundingBox:
 
     def test_zero_buffer_gives_zero_extent_box(self) -> None:
         gc = Geocoder(buffer_km=0.0)
-        min_lat, max_lat, min_lon, max_lon = gc.compute_bounding_box(29.76, -95.37, 0.0)
+        min_lat, max_lat, min_lon, max_lon = gc.compute_bounding_box(1.0, -2.0, 0.0)
         assert min_lat == max_lat
         assert min_lon == max_lon
 
@@ -138,12 +139,12 @@ class TestGeocoderGeocode:
             mock_geo.geocode.return_value = mock_nominatim_location
             mock_get_geo.return_value = mock_geo
 
-            result = geocoder.geocode("1 Main Street, Houston, TX")
+            result = geocoder.geocode("Demo Site A")
 
         assert result is not None
         assert isinstance(result, PropertyLocation)
-        assert result.latitude == pytest.approx(29.7604, abs=1e-4)
-        assert result.longitude == pytest.approx(-95.3698, abs=1e-4)
+        assert result.latitude == pytest.approx(1.0, abs=1e-4)
+        assert result.longitude == pytest.approx(-2.0, abs=1e-4)
 
     def test_geocode_sets_display_name(
         self,
@@ -155,10 +156,10 @@ class TestGeocoderGeocode:
             mock_geo.geocode.return_value = mock_nominatim_location
             mock_get_geo.return_value = mock_geo
 
-            result = geocoder.geocode("1 Main Street, Houston, TX")
+            result = geocoder.geocode("Demo Site A")
 
         assert result is not None
-        assert "Houston" in result.display_name
+        assert "Example Region" in result.display_name
 
     def test_geocode_returns_none_when_address_not_found(
         self, geocoder: Geocoder
@@ -190,7 +191,7 @@ class TestGeocoderGeocode:
         with patch.object(geocoder, "_get_geolocator") as mock_get_geo:
             mock_get_geo.side_effect = ImportError("geopy not installed")
 
-            result = geocoder.geocode("1 Main Street, Houston, TX")
+            result = geocoder.geocode("Demo Site A")
 
         assert result is not None
         assert "stub" in result.display_name.lower()
@@ -207,7 +208,7 @@ class TestGeocoderGeocode:
             mock_geo.geocode.return_value = mock_nominatim_location
             mock_get_geo.return_value = mock_geo
 
-            result = geocoder.geocode("1 Main Street, Houston, TX")
+            result = geocoder.geocode("Demo Site A")
 
         assert result is not None
         min_lat, max_lat, min_lon, max_lon = result.bounding_box

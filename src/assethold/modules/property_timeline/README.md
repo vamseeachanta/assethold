@@ -29,7 +29,11 @@ Use synthetic or public example records only; site-specific property material be
 ```python
 from assethold.modules.property_timeline.imagery_sources import StubImagerySource
 
-bbox = (29.70, 29.75, -95.40, -95.35)  # SYNTHETIC area: (min_lat, max_lat, min_lon, max_lon)
+bbox = (1.0, 1.05, -2.03, -1.98)  # SYNTHETIC area: (min_lat, max_lat, min_lon, max_lon)
 scenes = StubImagerySource().fetch(bbox, start_year=2000, end_year=2020, year_step=5)
 # five synthetic scenes, 2000 to 2020
 ```
+
+## Continual improvement
+
+Use invented coordinates in examples and keep site records in private storage.

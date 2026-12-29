@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 Tests for spatial_factors.py — GIS-based spatial attribute extraction.
 TDD: red → green → refactor
@@ -17,11 +18,11 @@ from assethold.property.property_model import Property
 @pytest.fixture()
 def sample_property():
     return Property(
-        address="123 Main St, Houston, TX 77001",
-        lat=29.7604,
-        lon=-95.3698,
-        county="Harris",
-        state="TX",
+        address="Demo Site A",
+        lat=1.0,
+        lon=-2.0,
+        county="Example",
+        state="XX",
     )
 
 
