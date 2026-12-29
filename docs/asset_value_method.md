@@ -119,7 +119,11 @@ For a gross real return r, with fee f (a fraction of assets each year), tax rate
     N_tax = N × (1 − t) if N > 0, else N
     r_net = (1 + N_tax) / (1 + i) − 1
 
-The tax falls on the whole nominal return each year, as if it were realised. Deferral of unrealised gains and relief on losses are not modelled. Because the tax falls on the nominal return, the same tax rate takes more of the real return when inflation is higher. Inflation by scenario is required only when a tax rate is above zero. With a `costs` block, each row adds `fee_fraction_per_yr`, `tax_rate_fraction` and `net_real_return_pct_per_yr`; Table 1 adds the base net return, and the first practice point gives the reduction in figures.
+The tax falls on the whole nominal return each year, as if it were realised. Deferral of unrealised gains and relief on losses are not modelled. Because the tax falls on the nominal return, the same tax rate takes more of the real return when inflation is higher. Inflation by scenario is required only when a tax rate is above zero.
+
+With a `costs` block, each projection row adds `fee_fraction_per_yr`, `tax_rate_fraction` and `net_real_return_pct_per_yr`. Table 1 uses returns net of fees and tax for every scenario and for the low and high values. The rankings, ranges and return chart use the same net returns. The last column, **Base gross**, shows the gross base return. The first practice point shows how much fees and tax reduce the base return. Income yields are shown before fees and tax.
+
+Without a `costs` block, the report and chart use gross returns throughout.
 
 ## Chart
 

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from assethold.modules.asset_value.projection import GROSS, NET, SCENARIOS, return_key, summarise
+from assethold.returns import amount
 
 EDUCATION_LINE = (
     "General education only, not personalised financial advice: no security is named "
@@ -76,6 +77,7 @@ def _table(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]]) -> li
 
 def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], horizon: float,
               lowest: tuple[str, str, float]) -> list[str]:
+    """Use the report's validated rows, matching summary and minimum, and positive horizon."""
     by = {(r["asset_class"], r["scenario"]): r for r in rows}
     key = return_key(rows)
     ret = {k: r[key] for k, r in by.items()}
@@ -90,7 +92,9 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
     inc = {n: by[(n, "base")]["income_yield_pct_per_yr"] for n in names}
     with_income = [n for n in names if inc[n] > 0]
     negative_income = [n for n in names if inc[n] < 0]
-    no_income = [n for n in names if inc[n] == 0]
+    # Cash and bonds held to maturity have no price component, even at zero yield.
+    price_only = [n for n in names if inc[n] == 0
+                  and by[(n, "base")]["method"] not in ("cash_tbill", "bond_real_yield")]
     h = f"{horizon:g}"
     if key == NET:
         gross = {n: by[(n, "base")][GROSS] for n in names}
@@ -105,23 +109,28 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
 
     if "cash" in summary:
         cash = summary["cash"]
+        cash_basis = ("its net return is its real yield less fees and tax" if key == NET
+                      else "its return is its real yield and no more")
         cash_ev = (f"cash returns {_pct(cash['low_pct_per_yr'])} to {_pct(cash['high_pct_per_yr'])} %/yr "
-                   "real across the three scenarios; it has no price anchor, so its return is its real "
-                   "yield and no more (Table 1).")
+                   f"real across the three scenarios. Cash has no price anchor, so {cash_basis} (Table 1).")
     else:
         cash_ev = "not established; the input file has no cash class."
 
-    income_ev = (
-        "classes with real income in the base case: "
-        + ", ".join(f"{n} ({_pct(by[(n, 'base')]['income_yield_pct_per_yr'])} %/yr)" for n in with_income)
-        + "."
-    ) if with_income else "no class in the input file has real income."
-    if no_income:
-        income_ev += (" Classes with none rest on the price alone: "
-                      + ", ".join(f"{n} ({_pct(base[n])} %/yr base)" for n in no_income) + ".")
+    if with_income:
+        income_ev = ("base real income yields before fees and tax include " if key == NET
+                     else "classes with real income in the base case: ")
+        income_ev += ", ".join(f"{n} ({_pct(inc[n])} %/yr)" for n in with_income) + "."
+    else:
+        income_ev = "no class in the input file has positive real income."
+    if price_only:
+        income_ev += (" For classes with no income, price changes less fees and tax explain the returns on "
+                      if key == NET
+                      else " Classes with none rest on the price alone: ")
+        income_ev += ", ".join(f"{n} ({_pct(base[n])} %/yr base)" for n in price_only) + "."
     if negative_income:
-        income_ev += (" Real income below zero (inflation above the yield): "
-                      + ", ".join(f"{n} ({_pct(inc[n])} %/yr)" for n in negative_income) + ".")
+        income_ev += (" Negative real income yields before fees and tax include " if key == NET
+                      else " Real income below zero (inflation above the yield): ")
+        income_ev += ", ".join(f"{n} ({_pct(inc[n])} %/yr)" for n in negative_income) + "."
 
     lname, lscen, lval = lowest
     # Half the position borrowed at no real cost and held, not rebalanced, for the horizon:
@@ -156,14 +165,50 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
 
 def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path: str | None = None,
                  title: str = "Asset classes in real terms: anchors and 10-year ranges") -> Report:
-    """Markdown and HTML report from validated inputs and their projection rows."""
+    """Render a validated spec and one projection row per class and scenario.
+
+    Rates, yields and the positive horizon are finite real scalars. Only cash
+    has a null price gap. The title and optional chart path are single-line text.
+    """
+    if not isinstance(spec, dict) or not isinstance(spec.get("classes"), dict):
+        raise ValueError("not available: expected an asset class specification")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("not available: expected a list of projection rows")
+    for label, text in (("title", title), ("chart_path", chart_path)):
+        if label == "chart_path" and text is None:
+            continue
+        if not isinstance(text, str) or not text.strip() or "\n" in text or "\r" in text:
+            raise ValueError(f"not available: invalid {label}")
+    horizon = amount(spec.get("horizon_years", 10), "horizon_years")
+    if horizon <= 0:
+        raise ValueError("not available: horizon_years must be positive")
+
+    # Validate before ranking or formatting. Keep the caller's projection intact.
+    rows = [row.copy() for row in rows]
+    for row in rows:
+        name = row.get("asset_class")
+        if not isinstance(name, str) or not name.strip() or name not in spec["classes"]:
+            raise ValueError("not available: invalid asset_class")
+        if not isinstance(row.get("scenario"), str) or row["scenario"] not in SCENARIOS:
+            raise ValueError("not available: invalid scenario")
+        method = spec["classes"][name]["method"]
+        if not isinstance(row.get("method"), str) or row["method"] != method:
+            raise ValueError("not available: projection method does not match inputs")
+        for field_name in (GROSS, "income_yield_pct_per_yr"):
+            row[field_name] = amount(row.get(field_name), field_name)
+        for field_name in (NET, "real_growth_pct_per_yr", "fee_fraction_per_yr", "tax_rate_fraction"):
+            if field_name in row:
+                row[field_name] = amount(row[field_name], field_name)
+        gap = "price_vs_anchor_pct"
+        if gap not in row or row[gap] is not None or method != "cash_tbill":
+            row[gap] = amount(row.get(gap), gap)
+
     costs = spec.get("costs")
     key = return_key(rows, costs=costs is not None)
     basis = "net of fees and tax" if key == NET else "gross before fees and tax"
     summary = summarise(rows)
     if set(summary) != set(spec["classes"]):
         raise ValueError("not available: class projections do not match inputs")
-    horizon = float(spec.get("horizon_years", 10))
     gaps = [(n, s["price_vs_anchor_pct"]) for n, s in summary.items()]
     no_anchor = [n for n, g in gaps if g is None]
     anchored = [(n, g) for n, g in gaps if g is not None]

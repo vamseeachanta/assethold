@@ -23,8 +23,10 @@ Hand values on the fixture (base scenario):
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from assethold.modules.asset_value import projection, report
@@ -131,7 +133,8 @@ def test_a_cost_block_in_a_cited_file_needs_a_basis():
 
 def test_report_gives_net_returns_and_a_number_for_fees_and_tax():
     spec = _spec(COSTS)
-    md = report.build_report(spec, projection.project(spec)).markdown
+    result = report.build_report(spec, projection.project(spec))
+    md = result.markdown
     assert "| Class | Base | Higher inflation | Policy normalised | Low | High | Price vs anchor (%) | Base gross |" in md
     # 0.9502002 × 0.995 - 1 = -5.455%, with no tax on a loss.
     assert "| gold | -5.455 | -5.455 | -5.455 | -5.455 | -5.455 | +66.667 | -4.980 |" in md
@@ -139,8 +142,33 @@ def test_report_gives_net_returns_and_a_number_for_fees_and_tax():
     first = section.splitlines()[[l.startswith("- ") for l in section.splitlines()].index(True)]
     assert "Fees and tax are not modelled here" not in first
     assert "after fees and tax" in first
+    for text in (md, result.html):
+        # Cash keeps 3% nominal after tax. Deflating by 5% and 2% gives the range.
+        assert "cash returns -1.905 to 0.980 %/yr real" in text
+        assert "its net return is its real yield less fees and tax" in text
+        assert "base real income yields before fees and tax" in text
+        assert "cash (1.961 %/yr)" in text
+        # Commodities: 0.995 * 0.995 * 1.02 = 1.0098255 before tax.
+        assert ("For classes with no income, price changes less fees and tax explain the returns on "
+                "gold (-5.455 %/yr base), commodities (-1.238 %/yr base)." in text)
     assert "Fees and tax as scenario inputs" not in md.split("## Continual improvement", 1)[1]
     assert COSTS["basis"] in md
+
+
+def test_net_report_labels_negative_income_before_costs():
+    spec = _spec(COSTS)
+    spec["classes"]["cash"]["inputs"]["tbill_yield"] = 0.01
+    md = report.build_report(spec, projection.project(spec)).markdown
+    # 1.01 / 1.02 - 1 before tax.
+    assert "Negative real income yields before fees and tax include cash (-0.980 %/yr)" in md
+
+
+def test_zero_real_cash_yield_is_not_a_price_change():
+    spec = _spec(COSTS)
+    spec["classes"]["cash"]["inputs"]["tbill_yield"] = 0.02  # matches base inflation
+    md = report.build_report(spec, projection.project(spec)).markdown
+    income = next(line for line in md.splitlines() if "**Sources of real income." in line)
+    assert "gold" in income and "cash" not in income
 
 
 def test_report_without_costs_still_says_they_are_not_modelled():
@@ -200,3 +228,41 @@ def test_partial_net_results_cannot_rank():
     rows[0].pop("net_real_return_pct_per_yr")
     with pytest.raises(ValueError, match="not available.*net"):
         report.build_report(spec, rows)
+
+
+@pytest.mark.parametrize("column", [projection.GROSS, projection.NET, "income_yield_pct_per_yr", "price_vs_anchor_pct"])
+def test_net_report_requires_complete_columns(column):
+    spec, rows = _contrast()
+    for row in rows:
+        row.pop(column)
+    with pytest.raises(ValueError, match=column):
+        report.build_report(spec, rows)
+
+
+@pytest.mark.parametrize("field", [
+    "horizon_years", projection.GROSS, projection.NET, "income_yield_pct_per_yr", "price_vs_anchor_pct",
+    "real_growth_pct_per_yr", "fee_fraction_per_yr", "tax_rate_fraction",
+])
+def test_report_requires_finite_real_numbers(field):
+    spec = _spec(COSTS)
+    rows = projection.project(spec)
+    inputs = spec if field == "horizon_years" else _row(rows, "gold")
+    inputs[field] = np.int32(1 if field == "horizon_years" else 0)
+    report.build_report(spec, rows)
+    for invalid in (True, np.bool_(False), np.ma.masked, np.nan, np.inf, None, timedelta(days=1),
+                    np.timedelta64(1, "ns"), datetime(2020, 1, 1), np.datetime64("2020-01-01"),
+                    1j, np.complex128(1), "bad", "1"):
+        inputs[field] = invalid
+        with pytest.raises(ValueError, match=field):
+            report.build_report(spec, rows)
+
+
+def test_report_rejects_invalid_horizon_and_labels():
+    spec, rows = _contrast()
+    for horizon in (0, -1):
+        with pytest.raises(ValueError, match="horizon_years"):
+            report.build_report({**spec, "horizon_years": horizon}, rows)
+    for field in ("title", "chart_path"):
+        for invalid in (True, np.bool_(False), np.ma.masked, np.nan, " ", "a\nb"):
+            with pytest.raises(ValueError, match=field):
+                report.build_report(spec, rows, **{field: invalid})
