@@ -4,9 +4,9 @@ Reference figures that decide, on a Houston commercial site, **what can be built
 can be re-let**. Collected because both questions come up repeatedly and both are usually
 answered by guesswork.
 
-The rate table uses published municipal sources cited below. The worked parcel is invented. **Verify against the
-current ordinance before relying on any of them** — rates change, and the applicable
-authority depends on the site.
+The detention and parking tables cite municipal sources below. The worked parcel is
+invented and its prices are assumptions. **Check the current rules for the site**
+before relying on either table.
 
 ---
 
@@ -77,14 +77,13 @@ For comparison, Harris County's rate for outfall to its underground storm system
 
 ### Cost of relocating detention underground
 
-Chamber or oversized-pipe systems run roughly **$5–12 per cubic foot** of storage
-installed. So freeing a surface basin on a small site is typically a **$300k–800k**
-proposition before any building.
+At 90% cover, replacing all the surface storage on the synthetic 2-acre site requires
+1.90 × 43,560 = **82,764 cubic feet** underground. Assuming chambers or oversized
+pipes cost $5–12 per cubic foot installed, storage alone costs **$413,820–$993,168**.
 
-Test this against the land released before doing anything else. Land at $5–10/sq ft
-against 65,000 cu ft of replacement storage means **the detention cost is commonly several
-times the value of the ground it frees.** On small infill sites, developing a detention
-basin usually does not pay — the arithmetic, not the aesthetics, is what kills it.
+To compare that cost with the value of the land freed, multiply the usable square
+feet recovered by an assumed $5–10 per square foot. The storage volume alone
+doesn't tell us how much land the basin occupies.
 
 ---
 

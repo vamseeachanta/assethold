@@ -155,6 +155,11 @@ LOCAL_PATH_RE = re.compile(rb"""(?:^|[\s"'])(?:[a-z]:[\\/]|/(?:home|Users)/|\\\\
 
 
 def needs_marker(path: str, data: bytes) -> bool:
+    """Check a repository-relative Git path (str) and raw file bytes, even if empty."""
+    if not isinstance(path, str) or not isinstance(data, bytes):
+        raise TypeError("expected a text path and file bytes")
+    if "\0" in path or any(part in {"", ".", ".."} for part in path.split("/")):
+        raise ValueError("expected a repository-relative Git path")
     path = path.lower()
     if (
         path.startswith("examples/workflows/")
@@ -167,6 +172,8 @@ def needs_marker(path: str, data: bytes) -> bool:
     if not (fixture or example_config):
         return False
     if path.endswith(".csv"):
+        # A UTF-8 BOM precedes the first header in some spreadsheet exports.
+        data = data.removeprefix(b"\xef\xbb\xbf")
         return bool(CSV_FIELD_RE.search(data))
     return bool(FIELD_RE.search(data) or GEOMETRY_RE.search(data))
 

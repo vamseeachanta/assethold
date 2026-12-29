@@ -172,6 +172,8 @@ def test_real_scanner_source_is_clean():
         ("tests/fixtures/map.json", b'{"parcel_id": "DEMO"}'),
         ("examples/workflows/demo/sample.py", b"lat = 1.0"),
         ("tests/fixtures/points.csv", b'"latitude",longitude\n1,2\n'),
+        ("tests/a.csv", b"\xef\xbb\xbfparcel_id,owner\nDEMO,x\n"),
+        ("tests/fixtures/empty.csv", b'\xef\xbb\xbf"quantity",ticker\r\n,DEMO\r\n,SAMPLE\r\n'),
         ("tests/fixtures/shape.yml", b"deed_calls: []"),
         ("tests/fixtures/address.csv", b'street_name,zip_code\nDemo,EXAMPLE'),
         ("tests/fixtures/lot.json", b'{"frontage_ft": 1}'),
@@ -196,6 +198,14 @@ def test_sensitive_inputs_need_a_synthetic_marker(path, data):
     # One unmarked file gives one finding, even with two sensitive fields.
     assert leak_scan.content_findings(path, data, []) == [f"{path}: missing SYNTHETIC marker"]
     assert leak_scan.content_findings(path, b"# SYNTHETIC\n" + data, []) == []
+
+
+@pytest.mark.parametrize("invalid", [True, None, float("nan"), 1j, 1, ""])
+def test_marker_rejects_invalid_inputs_even_for_workflows(invalid):
+    with pytest.raises((TypeError, ValueError)):
+        leak_scan.needs_marker("examples/workflows/demo/input.yml", invalid)
+    with pytest.raises((TypeError, ValueError)):
+        leak_scan.needs_marker(invalid, b"")
 
 
 def test_marker_only_satisfies_the_fixture_rule():
