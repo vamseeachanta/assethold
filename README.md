@@ -64,7 +64,7 @@ The property screen uses these assumptions. High confidence requires at least th
 
 Omit optional inputs when unknown. In Python, omit `as_of` to use today's date and omit `supplied` in `sale_medians` to derive both medians. Explicit `None` for either argument raises an error.
 
-For covered calls, supply a positive `options.shares` balance and set the premium floor per share with `options.filters.min_premium_per_share`. The screen does not verify contract size.
+For covered calls, supply a positive `options.shares` balance and set the premium floor per share with `options.filters.min_premium_per_share`. A bid/ask midpoint exactly on the floor qualifies (0.67 and 0.69 against 0.68). A floor, day count or delta limit that is not a finite, nonnegative number, including quoted text, gives `NOT_AVAILABLE`. The screen does not verify contract size.
 
 ## Daily portfolio strategy
 
