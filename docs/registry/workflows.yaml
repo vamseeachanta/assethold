@@ -96,3 +96,10 @@ workflows:
       kind: files
     test: uv run python -m assethold examples/workflows/keep-or-sell/input.yml
     runtime: uv-python
+  - id: multifamily-offline
+    basename: multifamily
+    input: examples/workflows/multifamily/input.yml
+    outputs:
+      - examples/workflows/multifamily/outputs/results.json
+    test: uv run python -m assethold examples/workflows/multifamily/input.yml
+    runtime: uv-python

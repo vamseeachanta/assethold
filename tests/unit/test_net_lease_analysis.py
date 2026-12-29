@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 # ABOUTME: Unit tests for net lease analysis: expiration timeline and tenant credit summary.
 # ABOUTME: Synthetic tenants and rents only.
 

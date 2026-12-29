@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 Tests for market_data.py — Comparable sales and tax assessment data.
 TDD: red → green → refactor
@@ -17,9 +18,9 @@ from assethold.property.property_model import Property, PropertyType
 @pytest.fixture()
 def sample_property():
     return Property(
-        address="123 Main St, Houston, TX 77001",
-        lat=29.7604,
-        lon=-95.3698,
+        address="Demo Site A",
+        lat=1.0,
+        lon=-2.0,
         county="Harris",
         state="TX",
         building_sqft=2000,
@@ -33,9 +34,9 @@ class TestComparableSale:
 
     def test_comparable_sale_stores_all_fields(self):
         comp = ComparableSale(
-            address="456 Oak Ave, Houston, TX 77002",
-            lat=29.762,
-            lon=-95.371,
+            address="Demo Site B",
+            lat=1.002,
+            lon=-2.001,
             sale_price=310000.0,
             sale_date="2025-06-15",
             building_sqft=1900,
@@ -47,21 +48,22 @@ class TestComparableSale:
 
     def test_price_per_sqft_computed(self):
         comp = ComparableSale(
-            address="789 Elm St",
-            lat=29.760,
-            lon=-95.368,
+            address="Demo Site C",
+            lat=1.0,
+            lon=-1.998,
             sale_price=300000.0,
             sale_date="2025-01-10",
             building_sqft=2000,
             distance_m=300.0,
         )
+        # 300,000 / 2,000 = 150 per square foot.
         assert comp.price_per_sqft == pytest.approx(150.0)
 
     def test_price_per_sqft_zero_sqft_returns_none(self):
         comp = ComparableSale(
-            address="789 Elm St",
-            lat=29.760,
-            lon=-95.368,
+            address="Demo Site C",
+            lat=1.0,
+            lon=-1.998,
             sale_price=300000.0,
             sale_date="2025-01-10",
             building_sqft=0,
@@ -75,8 +77,8 @@ class TestMarketDataResult:
 
     def test_market_data_result_fields(self):
         comps = [
-            ComparableSale("A", 29.76, -95.37, 310000.0, "2025-01-01", 1900, 400.0),
-            ComparableSale("B", 29.761, -95.369, 330000.0, "2025-03-01", 2100, 600.0),
+            ComparableSale("A", 1.0, -2.0, 310000.0, "2025-01-01", 1900, 400.0),
+            ComparableSale("B", 1.001, -1.999, 330000.0, "2025-03-01", 2100, 600.0),
         ]
         result = MarketDataResult(
             assessed_value=320000.0,
@@ -134,8 +136,8 @@ class TestMarketDataProvider:
     def test_with_comps_source_label_correct(self, sample_property):
         provider = MarketDataProvider()
         comps = [
-            ComparableSale("X", 29.760, -95.368, 315000.0, "2025-01-01", 1950, 200.0),
-            ComparableSale("Y", 29.761, -95.371, 325000.0, "2025-02-01", 2050, 350.0),
+            ComparableSale("X", 1.0, -1.998, 315000.0, "2025-01-01", 1950, 200.0),
+            ComparableSale("Y", 1.001, -2.001, 325000.0, "2025-02-01", 2050, 350.0),
         ]
         with patch.object(
             provider, "_fetch_tax_assessment", return_value=320000.0
@@ -150,9 +152,9 @@ class TestMarketDataProvider:
     def test_median_comp_price_computed_correctly(self, sample_property):
         provider = MarketDataProvider()
         comps = [
-            ComparableSale("A", 29.760, -95.368, 300000.0, "2025-01-01", 2000, 100.0),
-            ComparableSale("B", 29.761, -95.369, 350000.0, "2025-02-01", 2000, 200.0),
-            ComparableSale("C", 29.762, -95.370, 320000.0, "2025-03-01", 2000, 300.0),
+            ComparableSale("A", 1.0, -1.998, 300000.0, "2025-01-01", 2000, 100.0),
+            ComparableSale("B", 1.001, -1.999, 350000.0, "2025-02-01", 2000, 200.0),
+            ComparableSale("C", 1.002, -2.0, 320000.0, "2025-03-01", 2000, 300.0),
         ]
         with patch.object(
             provider, "_fetch_tax_assessment", return_value=310000.0
@@ -161,13 +163,14 @@ class TestMarketDataProvider:
         ):
             result = provider.get_market_data(sample_property, radius_m=1000.0)
 
+        # Sorted in thousands, 300 < 320 < 350. The middle price is 320,000.
         assert result.median_comp_price == pytest.approx(320000.0)
 
     def test_median_price_per_sqft_computed(self, sample_property):
         provider = MarketDataProvider()
         comps = [
-            ComparableSale("A", 29.760, -95.368, 300000.0, "2025-01-01", 2000, 100.0),
-            ComparableSale("B", 29.761, -95.369, 320000.0, "2025-02-01", 2000, 200.0),
+            ComparableSale("A", 1.0, -1.998, 300000.0, "2025-01-01", 2000, 100.0),
+            ComparableSale("B", 1.001, -1.999, 320000.0, "2025-02-01", 2000, 200.0),
         ]
         with patch.object(
             provider, "_fetch_tax_assessment", return_value=310000.0
@@ -176,6 +179,7 @@ class TestMarketDataProvider:
         ):
             result = provider.get_market_data(sample_property, radius_m=1000.0)
 
+        # The two prices per square foot are 150 and 160. Their mean is 155.
         assert result.median_price_per_sqft == pytest.approx(155.0)
 
     def test_raises_market_data_error_on_failure(self, sample_property):

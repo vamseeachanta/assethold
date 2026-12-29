@@ -1,3 +1,4 @@
+# SYNTHETIC portfolio inputs.
 """Tests for portfolio risk metrics (WRK-324).
 
 Covers: historical VaR, CVaR, parametric VaR, Sharpe ratio,

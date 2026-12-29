@@ -25,19 +25,14 @@ dictitems:
     ticker: XOM
   Analysis:
     basename: stocks
-    analysis_root_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment
     file_name: investment_value
     file_name_for_overwrite: investment_value
-    result_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\results
-    log_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\logs
 
 
     start_time: 2024-12-06 10:31:12.342601
 
     cfg_array_file_names: ~
     DefaultInputFile: ~
-    CustomInputFile: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\investment_value.yml
-    fe_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\results
   stocks:
     data:
       status:

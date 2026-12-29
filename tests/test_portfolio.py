@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 # ABOUTME: Tests for the portfolio package — ingest, positions, allocation modules.
 # ABOUTME: Uses synthetic CSV fixtures matching both Fidelity export formats.
 

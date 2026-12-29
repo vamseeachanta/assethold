@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """market_alerts writes a screening_status summary (issue #29).
 
 Rule from the issue plan: FLAG if the alerts list is non-empty, else PASS.

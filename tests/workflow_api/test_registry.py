@@ -36,8 +36,9 @@ def test_portfolio_row_has_result_descriptor_and_market_as_of():
 def test_registered_rows_valid_at_v2():
     rows = _registry()["workflows"]
     ids = {row["id"] for row in rows}
-    assert len(ids) == len(rows) == 9
+    assert len(ids) == len(rows) == 10
     assert "keep-or-sell-offline" in ids
+    assert runner.resolve_registry_row("multifamily-offline")["basename"] == "multifamily"
     for row in rows:
         assert row.get("id")
         assert row.get("basename")

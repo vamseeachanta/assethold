@@ -16,19 +16,18 @@ the depth varies along the road, and then:
   * so a parcel whose *average* depth comfortably clears the rule can still fail
     at one end, and the failure is invisible in any area-based calculation.
 
-A worked case: a parcel 120 ft between two roads, measured 58.0 ft deep at the
-west road, 60.5 ft at the midpoint and 63.5 ft at the east road.  Three lots off
-the east road get 21.2 ft of frontage each and clear a 6 m minimum; three off the
-west road get 19.3 ft — 5.89 m — and fail it by eleven centimetres.  The parcel
-supports five lots, not six, and no amount of looking at the 808 sq yd total
-would have said so.
+The SYNTHETIC example starts with a 144 by 70 ft rectangle. Encroachment
+reduces the depths to 56, 62 and 70 ft at successive 72 ft stations. Three
+lots on the east road each get 7.112 m of frontage. On the west road they
+would get only 5.6896 m each. A 6 m minimum allows two lots on the west
+and three on the east, despite the average depth clearing the three-lot test.
 
 ``Parcel.check_frontage`` is therefore the function to reach for first, and
 ``max_lots_on_edge`` answers the question that actually decides a layout.
 
 Area is by the trapezoidal rule between measured stations, which assumes the
 boundary runs straight from one station to the next.  It usually does not.
-Three stations on a 120 ft edge is a sketch, not a survey — treat the result as
+Three stations on a 144 ft edge is a sketch, not a survey — treat the result as
 good enough to plan on and not good enough to register on, and see
 ``survey_measure.py`` for closing a real metes-and-bounds traverse.
 
@@ -99,13 +98,13 @@ class Parcel:
     and last stations are the two side edges; where those sides front roads,
     their depths *are* the road frontages.
 
-    >>> p = Parcel(stations=[0, 60, 120], depths=[58.0, 60.5, 63.5])
+    >>> p = Parcel(stations=[0, 72, 144], depths=[56.0, 62.0, 70.0])
     >>> round(p.area_sqft, 1)
-    7275.0
+    9000.0
     >>> round(p.area_sqyd, 2)
-    808.33
+    1000.0
     >>> p.frontage("west"), p.frontage("east")
-    (58.0, 63.5)
+    (56.0, 70.0)
     """
 
     def __init__(self, stations: Sequence[float], depths: Sequence[float]):
@@ -130,9 +129,9 @@ class Parcel:
     def depth_at(self, x: float) -> float:
         """Depth at any point on the baseline, interpolated between stations.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
-        >>> round(p.depth_at(49.3), 3)
-        60.054
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
+        >>> round(p.depth_at(90), 3)
+        64.0
         """
         if x < self.stations[0] or x > self.stations[-1]:
             raise ValueError(f"{x} is outside the parcel")
@@ -148,11 +147,11 @@ class Parcel:
     def area_between(self, x0: float, x1: float) -> float:
         """Trapezoidal area of the strip between two baseline offsets.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
-        >>> round(p.area_between(0, 60), 1)
-        3555.0
-        >>> round(p.area_between(60, 120), 1)
-        3720.0
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
+        >>> round(p.area_between(0, 72), 1)
+        4248.0
+        >>> round(p.area_between(72, 144), 1)
+        4752.0
         """
         if x1 < x0:
             x0, x1 = x1, x0
@@ -188,9 +187,9 @@ class Parcel:
 
         Positive means the ground is smaller than the paper.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
-        >>> round(p.deficit_sqyd(851.667), 2)
-        43.33
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
+        >>> round(p.deficit_sqyd(1120), 2)
+        120.0
         """
         return stated_sqyd - self.area_sqyd
 
@@ -199,9 +198,9 @@ class Parcel:
 
         More legible than an area when arguing about an encroached boundary.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
-        >>> round(p.mean_depth_lost(851.667), 2)
-        3.25
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
+        >>> round(p.mean_depth_lost(1120), 2)
+        7.5
         """
         return self.deficit_sqyd(stated_sqyd) * SQFT_PER_SQYD / self.width_ft
 
@@ -215,10 +214,10 @@ class Parcel:
         This is the check that decides a layout, and the one an area-based
         calculation silently skips.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
         >>> c = p.check_frontage(3, "west")
         >>> c.passes, round(c.frontage_m, 2)
-        (False, 5.89)
+        (False, 5.69)
         >>> round(c.edge_needed_ft, 2)
         59.06
         >>> p.check_frontage(3, "east").passes
@@ -245,7 +244,7 @@ class Parcel:
     def max_lots_on_edge(self, edge: str, minimum_m: float = 6.0) -> int:
         """Most lots one edge will carry without breaking the frontage rule.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
         >>> p.max_lots_on_edge("west"), p.max_lots_on_edge("east")
         (2, 3)
         """
@@ -262,9 +261,9 @@ class Parcel:
         ``n_start + n_end`` lots have the same area.  On a parcel of varying
         depth this line is *not* at the proportional midpoint.
 
-        >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
+        >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
         >>> round(p.equal_area_offset(2, 3), 2)
-        49.3
+        61.47
         """
         if n_start < 1 or n_end < 1:
             raise ValueError("both groups need at least one lot")
@@ -298,18 +297,18 @@ class Parcel:
         which on a straight-sided figure gives exactly equal areas.
 
         Examples:
-            >>> p = Parcel([0, 60, 120], [58.0, 60.5, 63.5])
+            >>> p = Parcel([0, 72, 144], [56.0, 62.0, 70.0])
             >>> lots = p.divide(2, 3)
             >>> [round(l.area_sqyd, 2) for l in lots]
-            [161.67, 161.67, 161.67, 161.67, 161.67]
+            [200.0, 200.0, 200.0, 200.0, 200.0]
             >>> round(lots[0].frontage_ft, 2), round(lots[-1].frontage_ft, 2)
-            (29.0, 21.17)
+            (28.0, 23.33)
 
             Held on the title line instead, the lots come out unequal:
 
-            >>> lots = p.divide(2, 3, equal_area=False, offset=60.0)
+            >>> lots = p.divide(2, 3, equal_area=False, offset=72.0)
             >>> [round(l.area_sqyd, 2) for l in lots]
-            [197.5, 197.5, 137.78, 137.78, 137.78]
+            [236.0, 236.0, 176.0, 176.0, 176.0]
         """
         if offset is None:
             offset = (
@@ -355,7 +354,7 @@ class Parcel:
         Shared corners are counted once — which is what a surveyor sets, and
         typically well under the four-per-lot a contractor will quote.
 
-        >>> Parcel([0, 60, 120], [58.0, 60.5, 63.5]).corner_count(2, 3)
+        >>> Parcel([0, 72, 144], [56.0, 62.0, 70.0]).corner_count(2, 3)
         12
         """
         outer = 4

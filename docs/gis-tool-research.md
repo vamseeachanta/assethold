@@ -118,6 +118,8 @@ OSM data only. Options for historical OSM snapshots:
 
 ## Proof-of-Concept Assessment
 
+The SYNTHETIC grid point below illustrates coordinate order only.
+
 ### PoC 1: Google Earth Engine Timelapse (VALIDATED)
 
 ```python
@@ -125,7 +127,7 @@ import geemap
 
 m = geemap.Map()
 m.add_landsat_ts_gif(
-    roi=ee.Geometry.Point([-95.3698, 29.7604]).buffer(5000),
+    roi=ee.Geometry.Point([-2.0, 1.0]).buffer(5000),
     start_year=2000,
     end_year=2024,
     bands=["Red", "Green", "Blue"],
@@ -145,7 +147,7 @@ API with sensible defaults for property-scale (1–10 km radius) analyses.
 import folium
 from folium.plugins import TimestampedGeoJson
 
-m = folium.Map(location=[29.7604, -95.3698], zoom_start=14)
+m = folium.Map(location=[1.0, -2.0], zoom_start=14)
 TimestampedGeoJson(
     data=development_geojson_with_timestamps,
     period="P1Y",
@@ -209,3 +211,7 @@ These have no C library deps and install reliably everywhere:
 
 **Phase 0 approved. Proceeding to module scaffold (Phases 1–3).**
 **Full satellite imagery implementation deferred to May 2026 per disposition.**
+
+## Continual improvement
+
+Use invented coordinates in examples and keep site records in private storage.

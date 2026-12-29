@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """ABOUTME: Offline in-process smoke for insider flags through WatchlistRunner (#43).
 ABOUTME: Synthetic yfinance-schema cache files in tmp_path; no network."""
 

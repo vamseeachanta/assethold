@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 Tests for property_model.py — Property dataclass and validation.
 TDD: red → green → refactor
@@ -13,19 +14,19 @@ class TestPropertyCreation:
 
     def test_property_created_with_required_fields(self):
         prop = Property(
-            address="123 Main St, Houston, TX 77001",
-            lat=29.7604,
-            lon=-95.3698,
+            address="Demo Site A",
+            lat=1.0,
+            lon=-2.0,
         )
-        assert prop.address == "123 Main St, Houston, TX 77001"
-        assert prop.lat == pytest.approx(29.7604)
-        assert prop.lon == pytest.approx(-95.3698)
+        assert prop.address == "Demo Site A"
+        assert prop.lat == pytest.approx(1.0)
+        assert prop.lon == pytest.approx(-2.0)
 
     def test_property_defaults_are_none_or_expected(self):
         prop = Property(
-            address="456 Oak Ave, Chicago, IL 60601",
-            lat=41.8827,
-            lon=-87.6233,
+            address="Demo Site B",
+            lat=3.0,
+            lon=-4.0,
         )
         assert prop.parcel_id is None
         assert prop.zoning is None
@@ -39,35 +40,35 @@ class TestPropertyCreation:
 
     def test_property_full_fields(self):
         prop = Property(
-            address="789 Elm St, Los Angeles, CA 90001",
-            lat=34.0522,
-            lon=-118.2437,
-            parcel_id="2345-678-901",
+            address="Demo Site C",
+            lat=2.0,
+            lon=-3.0,
+            parcel_id="DEMO-PARCEL-C",
             zoning=ZoningClass.RESIDENTIAL_SINGLE,
             lot_size_sqft=6000,
             building_sqft=1800,
             property_type=PropertyType.RESIDENTIAL,
             year_built=1990,
             assessed_value=450000.0,
-            county="Los Angeles",
+            county="Example",
             state="CA",
         )
-        assert prop.parcel_id == "2345-678-901"
+        assert prop.parcel_id == "DEMO-PARCEL-C"
         assert prop.zoning == ZoningClass.RESIDENTIAL_SINGLE
         assert prop.lot_size_sqft == 6000
         assert prop.building_sqft == 1800
         assert prop.year_built == 1990
         assert prop.assessed_value == pytest.approx(450000.0)
-        assert prop.county == "Los Angeles"
+        assert prop.county == "Example"
         assert prop.state == "CA"
 
     def test_property_repr_contains_address(self):
         prop = Property(
-            address="1 Test Rd, Dallas, TX 75201",
-            lat=32.7767,
-            lon=-96.7970,
+            address="Demo Site D",
+            lat=4.0,
+            lon=-2.0,
         )
-        assert "1 Test Rd" in repr(prop)
+        assert "Demo Site D" in repr(prop)
 
 
 class TestPropertyValidation:
@@ -91,23 +92,23 @@ class TestPropertyValidation:
 
     def test_empty_address_raises(self):
         with pytest.raises(ValueError, match="address"):
-            Property(address="", lat=29.76, lon=-95.37)
+            Property(address="", lat=1.0, lon=-2.0)
 
     def test_negative_building_sqft_raises(self):
         with pytest.raises(ValueError, match="building_sqft"):
             Property(
-                address="100 Test St",
-                lat=29.76,
-                lon=-95.37,
+                address="Demo Site X",
+                lat=1.0,
+                lon=-2.0,
                 building_sqft=-500,
             )
 
     def test_negative_assessed_value_raises(self):
         with pytest.raises(ValueError, match="assessed_value"):
             Property(
-                address="100 Test St",
-                lat=29.76,
-                lon=-95.37,
+                address="Demo Site X",
+                lat=1.0,
+                lon=-2.0,
                 assessed_value=-1.0,
             )
 

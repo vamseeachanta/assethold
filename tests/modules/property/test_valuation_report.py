@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 Tests for valuation_report.py — Text/Markdown report generation.
 TDD: red → green → refactor
@@ -18,11 +19,11 @@ from assethold.property.valuation_report import ValuationReport
 @pytest.fixture()
 def sample_property():
     return Property(
-        address="123 Main St, Houston, TX 77001",
-        lat=29.7604,
-        lon=-95.3698,
-        county="Harris",
-        state="TX",
+        address="Demo Site A",
+        lat=1.0,
+        lon=-2.0,
+        county="Example",
+        state="XX",
         building_sqft=2000,
         property_type=PropertyType.RESIDENTIAL,
         assessed_value=320000.0,
@@ -52,7 +53,7 @@ def sample_spatial_factors():
 @pytest.fixture()
 def sample_market_data():
     comps = [
-        ComparableSale("456 Oak Ave", 29.762, -95.371,
+        ComparableSale("Demo Site B", 1.002, -2.001,
                        310000.0, "2025-01-15", 1950, 350.0),
     ]
     return MarketDataResult(
@@ -139,7 +140,7 @@ class TestValuationReport:
             valuation=sample_valuation_result,
         )
         md = report.to_markdown()
-        assert "123 Main St" in md
+        assert "Demo Site A" in md
 
     def test_markdown_contains_estimated_range(
         self,
@@ -204,7 +205,7 @@ class TestValuationReport:
             valuation=sample_valuation_result,
         )
         md = report.to_markdown()
-        assert "456 Oak Ave" in md
+        assert "Demo Site B" in md
 
     def test_markdown_contains_data_sources_section(
         self,
