@@ -11,9 +11,8 @@ longer TTL (24 h by default) because fundamentals update infrequently.
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -50,6 +49,7 @@ class MarketSnapshot:
     market_cap: Optional[float] = None
     beta: Optional[float] = None
     analyst_rating: Optional[str] = None
+    price_as_of: Optional[date] = None
 
 
 class MarketDataFetcher:
@@ -153,6 +153,7 @@ class MarketDataFetcher:
         return MarketSnapshot(
             ticker=ticker,
             current_price=current_price,
+            price_as_of=pd.Timestamp(price_df["date"].iloc[-1]).date(),
             week52_high=week52_high,
             week52_low=week52_low,
             pct_from_52w_low=round(pct_from_low, 2),

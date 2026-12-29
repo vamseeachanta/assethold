@@ -11,7 +11,6 @@ Signal ordering: STRONG BUILD -> BUILD -> HOLD -> TRIM -> STRONG TRIM
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -19,7 +18,7 @@ from typing import Optional
 import pandas as pd
 
 from assethold.analysis.daily_strategy.history import SignalChange
-from assethold.analysis.daily_strategy.signals import PositionSignal
+from assethold.analysis.daily_strategy.signals import PositionSignal, account_signals
 from assethold.portfolio.sector_tracker import SectorBreakdown, RebalancingSuggestion
 
 _SIGNAL_ORDER = {
@@ -63,6 +62,7 @@ class DailyStrategyReport:
         sector_suggestions: Optional[list[RebalancingSuggestion]] = None,
         risk_metrics: Optional[dict] = None,
         fundamentals_df: Optional[pd.DataFrame] = None,
+        cash: float = 0.0,
     ) -> str:
         """
         Render the full report as a Markdown string.
@@ -87,7 +87,7 @@ class DailyStrategyReport:
         date_str = date.strftime("%Y-%m-%d")
         tradeable = [s for s in signals if s.position.tradeable and s.snapshot is not None]
 
-        total_value = sum(
+        total_value = cash + sum(
             s.position.shares * s.snapshot.current_price for s in tradeable
         )
 
@@ -95,6 +95,8 @@ class DailyStrategyReport:
         lines.append(f"# Daily Portfolio Strategy — {date_str}")
         lines.append("")
         lines.append(f"**Combined portfolio value:** ${total_value:,.2f}  ")
+        if cash:
+            lines.append(f"**Cash:** ${cash:,.2f}  ")
         lines.append(f"**Positions analysed:** {len(tradeable)}  ")
         lines.append(f"**Generated:** {date.strftime('%Y-%m-%d %H:%M')}")
         lines.append("")
@@ -115,9 +117,7 @@ class DailyStrategyReport:
             lines.append("")
 
         # -- Per-account sections -------------------------------------------
-        by_account: dict[str, list[PositionSignal]] = defaultdict(list)
-        for sig in signals:
-            by_account[sig.position.account].append(sig)
+        by_account = account_signals(signals)
 
         lines.append("## Per-Account View")
         lines.append("")
@@ -202,6 +202,7 @@ class DailyStrategyReport:
         sector_suggestions: Optional[list[RebalancingSuggestion]] = None,
         risk_metrics: Optional[dict] = None,
         fundamentals_df: Optional[pd.DataFrame] = None,
+        cash: float = 0.0,
     ) -> Path:
         """
         Render and write the report to disk.
@@ -222,6 +223,7 @@ class DailyStrategyReport:
                 sector_suggestions=sector_suggestions,
                 risk_metrics=risk_metrics,
                 fundamentals_df=fundamentals_df,
+                cash=cash,
             )
         )
         return path
