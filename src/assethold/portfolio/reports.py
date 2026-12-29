@@ -17,6 +17,7 @@ from assethold.portfolio.allocation import (
     compute_allocation,
     fetch_prices,
     new_money_split,
+    valid_price,
 )
 from assethold.portfolio.ingest import load_config
 from assethold.portfolio.ledger import Ledger
@@ -67,8 +68,10 @@ def generate_report(
     pos_df = positions_to_dataframe(positions)
 
     held_symbols = [sym for sym, pos in positions.items() if pos.shares > 0 and sym != "CASH"]
+    if new_money and new_money > 0:
+        held_symbols = sorted((set(held_symbols) | set(split_config)) - {"CASH"})
     prices = fetch_prices(held_symbols) if held_symbols else {}
-    if "CASH" in positions:
+    if "CASH" in positions or "CASH" in split_config:
         prices["CASH"] = 1.0
 
     # Compute allocation.
@@ -81,6 +84,7 @@ def generate_report(
 
     if not alloc_rows:
         return "not available: no priced positions"
+    unavailable = next((row.signal for row in alloc_rows if row.current_pct is None), None)
 
     lines: list[str] = []
     now = datetime.now()
@@ -94,12 +98,15 @@ def generate_report(
     for _, row in pos_df.iterrows():
         sym = row["symbol"]
         shares = row["shares"]
-        if not shares:
+        if shares <= 0:
+            continue
+        total_cost += row["total_cost"]
+        if not valid_price(prices.get(sym)):
+            lines.append(f"  {sym:<6} {shares:>10.2f} sh  {unavailable}")
             continue
         price = prices[sym]
         mv = shares * price
         total_value += mv
-        total_cost += row["total_cost"]
         gain = mv - row["total_cost"]
         gain_pct = (gain / row["total_cost"] * 100) if row["total_cost"] > 0 else 0
         lines.append(
@@ -110,18 +117,23 @@ def generate_report(
             f"gain {_format_pct(gain_pct):>8}"
         )
 
-    lines.append(f"\n  Total Portfolio Value: {_format_currency(total_value)}")
+    lines.append(f"\n  Total Portfolio Value: {unavailable or _format_currency(total_value)}")
     lines.append(f"  Total Cost Basis:     {_format_currency(total_cost)}")
-    total_gain = total_value - total_cost
-    total_gain_pct = (total_gain / total_cost * 100) if total_cost > 0 else 0
-    lines.append(
-        f"  Total Gain/Loss:      {_format_currency(total_gain)} ({_format_pct(total_gain_pct)})"
-    )
+    if unavailable:
+        lines.append(f"  Total Gain/Loss:      {unavailable}")
+    else:
+        total_gain = total_value - total_cost
+        total_gain_pct = (total_gain / total_cost * 100) if total_cost > 0 else 0
+        lines.append(
+            f"  Total Gain/Loss:      {_format_currency(total_gain)} ({_format_pct(total_gain_pct)})"
+        )
 
     # ── Section 2: Allocation vs Target ──
     lines.append(_header("ALLOCATION vs TARGET"))
     alloc_df = allocation_to_dataframe(alloc_rows)
-    if not alloc_df.empty:
+    if unavailable:
+        lines.append(f"  {unavailable}")
+    elif not alloc_df.empty:
         for _, r in alloc_df.iterrows():
             signal_marker = ""
             if r["Signal"] == "trim":
@@ -143,7 +155,10 @@ def generate_report(
             pos = positions.get(sym)
             if not pos or pos.shares <= 0:
                 continue
-            price = prices.get(sym, 0.0)
+            if not valid_price(prices.get(sym)):
+                lines.append(f"  {sym:<6}  {unavailable}")
+                continue
+            price = prices[sym]
             action = cfg.get("action", "")
             if action == "reduce" and "exit_above" in cfg:
                 exit_price = cfg["exit_above"]
@@ -206,7 +221,10 @@ def generate_report(
         lines.append(_header(f"NEW MONEY SPLIT — {_format_currency(new_money)}"))
         split = new_money_split(new_money, split_config, prices)
         for sym, dollars, shares in split.allocations:
-            price = prices.get(sym, 0.0)
+            if shares is None:
+                lines.append(f"  {sym:<6}  not available: missing, invalid or stale quote")
+                continue
+            price = prices[sym]
             lines.append(
                 f"  {sym:<6}  {_format_currency(dollars):>10}  "
                 f"→ {shares} shares @ {_format_currency(price)}"

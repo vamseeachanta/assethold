@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 # ABOUTME: Unit tests for fundamentals scoring — P/E, P/B, EV/EBITDA scoring and ranking.
 # ABOUTME: Tests individual metric scorers, composite scoring, ranking, and sector percentiles.
 

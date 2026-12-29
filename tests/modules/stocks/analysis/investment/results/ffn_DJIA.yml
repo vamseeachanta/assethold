@@ -18,16 +18,11 @@ dictitems:
     ticker: DJIA
   Analysis:
     basename: stocks
-    analysis_root_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment
     file_name: ffn_DJIA
     file_name_for_overwrite: ffn_DJIA
-    result_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\results
-    log_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\logs
     start_time: 2024-12-05 11:45:06.526444
     cfg_array_file_names: ~
     DefaultInputFile: ~
-    CustomInputFile: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\ffn_DJIA.yml
-    fe_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\results
   stocks:
     data:
       status:

@@ -52,13 +52,13 @@ _BEARING_RE = re.compile(
 def parse_bearing(text: str) -> float:
     """Convert a quadrant bearing to an azimuth in degrees clockwise from north.
 
-    Accepts the forms surveyors actually write: ``N 61-43-40 E``,
-    ``S28°16'20"E``, ``N 0 15 58 E``.
+    SYNTHETIC examples of accepted bearings include ``N 12-15-36 E``,
+    ``S37°30'18"E``, ``N 0 12 18 E``.
 
-    >>> round(parse_bearing("N 61-43-40 E"), 4)
-    61.7278
-    >>> round(parse_bearing('S 28°16\\'20" E'), 4)
-    151.7278
+    >>> round(parse_bearing("N 12-15-36 E"), 4)
+    12.26
+    >>> round(parse_bearing('S 37°30\\'18" E'), 4)
+    142.495
     """
     m = _BEARING_RE.match(text)
     if not m:

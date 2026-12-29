@@ -1,12 +1,9 @@
 # Measuring a parcel from its deed and its survey drawing
 
-How to establish, defensibly, how much land there is and where on it you can build —
-starting from documents you already hold, without commissioning a field survey.
-
-The question this answers in practice: *a piece of ground on our site looks usable — how
-big is it, and is it actually available?* Getting that wrong in either direction is
-expensive, so the method below is built around **checks that can fail**, not around
-producing a number.
+This SYNTHETIC example checks whether a sequence of bearings and distances
+closes and whether its area agrees with a hand calculation. The drawing
+coordinates below are invented too. These checks cannot establish site
+identity, legal boundaries or permission to build.
 
 Module: [`assethold.property.survey_measure`](../api/survey_measure.md).
 Pure standard library — no Pillow, no numpy.
@@ -16,28 +13,38 @@ Pure standard library — no Pillow, no numpy.
 ## The short version
 
 ```python
+import math
 from assethold.property.survey_measure import (
     acres, circular_segment_area, closure_error, polygon_area, traverse,
 )
 
-CALLS = [                       # metes and bounds, straight off the field note
-    ("N 61-43-40 E", 135.92),
-    ("S 28-16-20 E", 326.36),
-    ("S 72-11-54 W", 303.40),
-    ("N 01-22-43 E", 223.28),   # chord of a right-of-way curve
-    ("N 00-15-58 E", 77.85),
-    ("N 30-59-49 E", 17.19),    # cut-back corner
+CALLS = [
+    ("N 60 E", 190),
+    ("S 30 E", 150),
+    ("S 60 W", 200),
+    ("N 30 W", 48),             # chord of the inward arc
+    ("N 30 W", 92),
+    ("N 15 E", 10 * math.sqrt(2)),  # cut-back corner
 ]
 
 pts = traverse(CALLS)
-area = polygon_area(pts) - circular_segment_area(5750.00, 223.29)
-
-print(closure_error(pts))       # 0.005 ft
-print(area, acres(area))        # 68076.6 sq ft, 1.5628 ac
+if not CALLS or closure_error(pts) > 1e-9:
+    raise ValueError("not available (missing calls or open traverse)")
+area = polygon_area(pts) - circular_segment_area(48, 16 * math.pi)
+print(round(area, 3), round(acres(area), 6))  # 29741.29 0.682766
 ```
 
-If the closure error is large, stop. Either a call was transcribed wrongly or you are
-not looking at the parcel you think you are. **That is the point of doing this.**
+Start with a 200 × 150 ft rectangle. Trim a right triangle with two 10 ft
+legs from the northwest corner, then rotate the figure 30° anticlockwise.
+In the original frame the eastward steps sum to 190 − 200 + 10 = 0 ft
+and the northward steps to −150 + 48 + 92 + 10 = 0 ft. The cut-back
+diagonal is 10√2 ft. Rotation preserves closure and area.
+
+The polygon covers 200 × 150 − 10 × 10 / 2 = 29,950 ft². A 60° arc of
+radius 48 ft has length 16π ft. Its chord and the two radii form an
+equilateral triangle. Subtract the triangle from the sector to get
+384π − 576√3 ≈ 208.710 ft². The arc bends inward, leaving **29,741.290 ft²**.
+Divide by 43,560 to get **0.682766 acres**.
 
 ---
 
@@ -45,24 +52,20 @@ not looking at the parcel you think you are. **That is the point of doing this.*
 
 Walk the calls. A correctly transcribed description returns to its point of beginning.
 
-- **Closure under ~0.05 ft**: the description is internally consistent.
-- **Closure of feet or more**: a transposed digit, a missed call, or a bearing quadrant
-  read wrongly. A single transposed distance typically throws closure by tens of feet,
-  which is exactly why this check is worth the two minutes.
-
-Then compare the computed area with the acreage the surveyor stated. Agreement to a
-square foot or two means you have the right parcel and the right calls.
+Choose a closure tolerance consistent with the precision of the input.
+The tiny tolerance above is for exact constructed dimensions. Swapping
+150 ft for 105 ft on one course leaves a 45 ft gap. Stop if the traverse
+does not close within tolerance. Check the calls before computing area.
 
 ### Curves
 
-Right-of-way boundaries are usually curved. Walk the **chord**, then correct with
+For a circular boundary, use the arc length and radius in the same units. Walk the **chord**, then correct with
 `circular_segment_area(radius, arc_length)`:
 
 - arc bulges **into** the parcel (the usual case for a road curving inward) → **subtract**
 - arc bulges **away** → **add**
 
-Getting the sign wrong misses by twice the segment. On a long, shallow curve that is a
-couple of hundred square feet — small enough to look plausible and still be wrong.
+Getting the sign wrong changes the result by twice the segment, about 417.421 ft² here.
 
 ---
 
@@ -73,21 +76,33 @@ boundary line work. Boundary lines are plotted **heavier** than dimension lines,
 and text, so the widest dark run inside a narrow search band is almost always the boundary:
 
 ```python
+from assethold.property.survey_measure import fit_line_robust, widest_dark_run
+
+# For a supplied image img with the invented baseline below, sample near
+# the line through (400, 100) with pixel slope sqrt(3).
 samples = []
-for y in range(600, 2300, 4):
-    x_guess = 993 + (y - 509) * 1028 / 1853          # rough line, from eyeballing
-    hit = widest_dark_run(img, y, int(x_guess - 38), int(x_guess + 38), min_width=4)
+for y in range(110, 610, 4):
+    x_guess = round(400 + (y - 100) / math.sqrt(3))
+    hit = widest_dark_run(img, y, x_guess - 20, x_guess + 20, min_width=4)
     if hit:
         samples.append((y, hit[0]))
-m, c, kept = fit_line_robust(samples)                 # outlier rejection included
+if len(samples) < 2:
+    raise ValueError("not available (too few boundary samples)")
+m, c, kept = fit_line_robust(samples)
 ```
 
-Intersect two fitted boundary lines to get a corner. Two corners of a boundary line of
-known length fix scale and rotation:
+Intersect two fitted boundary lines to get a corner. Here the invented
+150 ft baseline runs 300 pixels right and 300√3 down. Its pixel length
+is 600, giving four pixels per foot.
 
 ```python
-frame = RasterFrame(origin_px=NE, end_px=SE, baseline_ft=326.36, interior_px=(700, 1400))
-frame.check_bearing("S 28-16-20 E", tolerance_deg=0.5)   # raises if registration is off
+from assethold.property.survey_measure import RasterFrame
+
+frame = RasterFrame(
+    origin_px=(400, 100), end_px=(700, 100 + 300 * math.sqrt(3)),
+    baseline_ft=150, interior_px=(300, 300),
+)
+frame.check_bearing("S 30 E", tolerance_deg=0.5)
 ```
 
 ### Why (u, v) and not pixels
@@ -106,7 +121,7 @@ Three checks, in increasing order of how much they tell you:
 | Check | What it catches |
 |---|---|
 | `check_bearing()` against the recorded bearing | Corner pixels picked from the wrong line. Agreement to ~0.05° is normal; approaching 1° means every downstream number is suspect. |
-| Scan for a **dimension you did not use to build the frame** | Systematic scale error. Example: scanning put a building wall 16.7 ft off the property line where the surveyor had dimensioned 16.0 ft. |
+| Scan for a **dimension you did not use to build the frame** | Systematic scale error. For example, a 12 ft offset should span 48 pixels at this scale. |
 | Draw the closed traverse back onto the drawing with `Canvas` | Everything else. A frame that is off is obvious at a glance in a way a residual in degrees is not. |
 
 **Do the third one every time.** It costs one function call and it is the check most
@@ -119,8 +134,9 @@ likely to catch the mistake you did not anticipate.
 Scan along `u` or `v` to locate walls and pavement edges:
 
 ```python
-frame.scan_profile(img, fixed=50.0, axis="u", lo=60.0, hi=280.0)
-# -> [(103.2, 103.6), (211.6, 212.2)]  building's north and south walls, in feet
+hits = frame.scan_profile(img, fixed=25, axis="u", lo=10, hi=140)
+if not hits:
+    raise ValueError("not available (no walls found in this band)")
 ```
 
 Digitised polygons are then just `polygon_area`. `inset_polygon` applies a uniform
@@ -129,17 +145,10 @@ inset on a sharp wedge will self-intersect and needs a real straight-skeleton.
 
 ### Judge your own precision honestly
 
-A traverse-derived area is **exact** — it comes from the recorded description.
-An area bounded partly by something you digitised off a drawing is **not**, and the
-error is dominated by how well you read that edge, not by the registration.
-
-A useful self-check: if you digitise a feature that ought to be straight, the read points
-should fall in a narrow band. Nine points landing within 16 ft across a 300 ft site says
-the edge is real and the reads are consistent. Points scattered over 60 ft say you are
-reading noise.
-
-State the resulting tolerance. `±5%` on a digitised area is honest; presenting it to four
-significant figures is not.
+The precision of a computed area depends on the input distances and bearings.
+For an edge read off a drawing, repeat the measurement at several points,
+check the scatter and report the tolerance. If the source drawing is missing
+or out of date, report “not available” and explain why.
 
 ---
 
@@ -167,10 +176,7 @@ Raising `-r` on a **vector** drawing recovers real detail. On a PDF that merely 
 **scan**, resolution is capped by the embedded raster — check with `pdfimages -list`
 before rendering at 1000 dpi and wondering why the text is still illegible.
 
-## Client data
+## Continual improvement
 
-Per the convention already established in `modules/net_lease`, this repository holds
-**abstracted models and methods, not client-identifying data**. Parcel descriptions,
-addresses, owners and tenants belong in the relevant private repository. The traverse in
-the test suite is real — so that the recomputed area can be pinned against an acreage a
-licensed surveyor certified — but carries no location, plat reference or owner.
+Keep examples reproducible from invented dimensions and check the curve sign
+independently. Keep deeds, locations, owners and drawings in private storage.

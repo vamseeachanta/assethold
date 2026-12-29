@@ -148,11 +148,14 @@ def test_combined_weight(tmp_path):
     data = exports(tmp_path, BUYS + INCOME + [OTHER])
     positions = FidelityLoader(data, CONFIG).load()
     engine = SignalEngine({"targets": {"SYN-A": {"target_weight": 45}}})
-    signals = engine.score_batch(positions, {"SYN-A": snapshot("SYN-A")}, 200)
-    # (6 + 6) x $10 / $200 = 60%. Drift = 2 x (45 - 60) / 45 = -2/3.
-    # Weighted score = (-2/3 x .1 + 0 x .2) / .3 = -0.222 rounded.
-    assert [s.signal for s in signals] == ["TRIM"]
-    assert signals[0].score == -0.222
+    quote = snapshot("SYN-A")
+    quote.rsi_14 = 50
+    quote.sma_50 = quote.sma_200 = quote.current_price
+    (signal,) = engine.score_batch(positions, {"SYN-A": quote}, 200)
+    # Mid-range, neutral RSI and zero gaps give zero regardless of the weight.
+    # (6 + 6) x $10 / $200 = 60%, above the 45% target.
+    assert signal.score == 0 and signal.signal == "Near recent levels"
+    assert signal.weight_status == "60.00% over target 45%"
 
 
 def test_same_exports_daily_and_workflow(tmp_path, monkeypatch, capsys):

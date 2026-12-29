@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 test_vendor_lookup.py — Unit tests for geographic vendor density lookup.
 
@@ -22,25 +23,25 @@ class TestVendorRecord:
 
     def test_vendor_record_creation(self):
         vendor = VendorRecord(
-            name="City Appliance Repair",
-            address="123 Main St, Houston, TX 77001",
-            lat=29.7604,
-            lon=-95.3698,
+            name="Demo Repair",
+            address="Demo Site A",
+            lat=1.0,
+            lon=-2.0,
             categories=["refrigerator", "washer", "dryer"],
-            phone="713-555-0100",
+            phone="DEMO-PHONE-A",
             rating=4.5,
         )
-        assert vendor.name == "City Appliance Repair"
-        assert vendor.lat == 29.7604
+        assert vendor.name == "Demo Repair"
+        assert vendor.lat == 1.0
         assert "refrigerator" in vendor.categories
         assert vendor.rating == 4.5
 
     def test_vendor_record_optional_fields_default_to_none(self):
         vendor = VendorRecord(
-            name="Quick Fix",
-            address="456 Oak Ave",
-            lat=29.76,
-            lon=-95.37,
+            name="Demo Service",
+            address="Demo Site B",
+            lat=1.0,
+            lon=-2.0,
             categories=["hvac"],
         )
         assert vendor.phone is None
@@ -58,38 +59,39 @@ class TestVendorLookupDistanceFiltering:
 
     def test_haversine_distance_same_point_is_zero(self):
         lookup = self._build_lookup()
-        dist = lookup.haversine_distance_km(29.76, -95.37, 29.76, -95.37)
+        # Both coordinate differences are zero, so the arc length is zero.
+        dist = lookup.haversine_distance_km(1.0, -2.0, 1.0, -2.0)
         assert dist == pytest.approx(0.0, abs=1e-6)
 
     def test_haversine_distance_known_pair(self):
-        # Houston (29.7604 N, 95.3698 W) to Dallas (32.7767 N, 96.7970 W)
-        # Approximate straight-line ~362 km
+        # Three degrees along one meridian = 6371 * π / 60 = 333.58478 km.
         lookup = self._build_lookup()
-        dist = lookup.haversine_distance_km(29.7604, -95.3698, 32.7767, -96.7970)
-        assert 340.0 <= dist <= 390.0
+        dist = lookup.haversine_distance_km(1.0, -2.0, 4.0, -2.0)
+        assert dist == pytest.approx(333.58478, abs=1e-5)
 
     def test_filter_vendors_by_radius_returns_only_nearby(self):
+        # 0.02 degrees along two axes is at most 2.23 km, versus 333.58 km.
         lookup = self._build_lookup()
         vendors = [
             VendorRecord(
                 name="Near Vendor",
-                address="1 Close St",
-                lat=29.77,
-                lon=-95.38,
+                address="Demo Site Near",
+                lat=1.01,
+                lon=-2.01,
                 categories=["hvac"],
             ),
             VendorRecord(
                 name="Far Vendor",
-                address="1 Far Ave",
-                lat=32.77,
-                lon=-96.80,
+                address="Demo Site Far",
+                lat=4.0,
+                lon=-2.0,
                 categories=["hvac"],
             ),
         ]
         nearby = lookup.filter_vendors_by_radius(
             vendors=vendors,
-            center_lat=29.7604,
-            center_lon=-95.3698,
+            center_lat=1.0,
+            center_lon=-2.0,
             radius_km=50.0,
         )
         names = [v.name for v in nearby]
@@ -106,19 +108,20 @@ class TestVendorLookupDistanceFiltering:
         vendors = [
             VendorRecord(
                 name=f"Vendor {i}",
-                address=f"{i} St",
-                lat=29.76 + i * 0.001,
-                lon=-95.37,
+                address=f"Demo Site {i}",
+                lat=1.0 + i * 0.001,
+                lon=-2.0,
                 categories=["hvac"],
             )
             for i in range(5)
         ]
         count = lookup.count_vendors_in_area(
             vendors=vendors,
-            center_lat=29.76,
-            center_lon=-95.37,
+            center_lat=1.0,
+            center_lon=-2.0,
             radius_km=100.0,
         )
+        # Five points within 0.004° (under 0.45 km) all fit the search radius.
         assert count == 5
 
 
@@ -133,25 +136,25 @@ class TestVendorLookupSearch:
         lookup = VendorLookup()
         mock_raw = [
             {
-                "name": "Houston HVAC Pro",
-                "address": "100 Energy Corridor, Houston, TX",
-                "lat": 29.76,
-                "lon": -95.37,
+                "name": "Demo HVAC",
+                "address": "Demo Site E",
+                "lat": 1.0,
+                "lon": -2.0,
                 "categories": ["hvac"],
-                "phone": "713-555-1234",
+                "phone": "DEMO-PHONE-B",
                 "rating": 4.3,
             }
         ]
         with patch.object(lookup, "_fetch_vendor_data", return_value=mock_raw):
             results = lookup.search_vendors(
-                location="Houston, TX",
+                location="Example Region",
                 category="hvac",
                 radius_km=40.0,
             )
         assert isinstance(results, list)
         assert len(results) == 1
         assert isinstance(results[0], VendorRecord)
-        assert results[0].name == "Houston HVAC Pro"
+        assert results[0].name == "Demo HVAC"
 
     def test_search_vendors_empty_fetch_returns_empty_list(self):
         lookup = VendorLookup()
@@ -166,27 +169,27 @@ class TestVendorLookupSearch:
     def test_geocode_location_returns_lat_lon_tuple(self):
         lookup = VendorLookup()
         with patch.object(
-            lookup, "_geocode_address", return_value=(29.7604, -95.3698)
+            lookup, "_geocode_address", return_value=(1.0, -2.0)
         ):
-            lat, lon = lookup.geocode_location("Houston, TX")
-        assert lat == pytest.approx(29.7604)
-        assert lon == pytest.approx(-95.3698)
+            lat, lon = lookup.geocode_location("Example Region")
+        assert lat == pytest.approx(1.0)
+        assert lon == pytest.approx(-2.0)
 
     def test_vendor_count_by_location_returns_int(self):
         lookup = VendorLookup()
         mock_vendors = [
             VendorRecord(
                 name=f"Vendor {i}",
-                address=f"{i} St",
-                lat=29.76,
-                lon=-95.37,
+                address=f"Demo Site {i}",
+                lat=1.0,
+                lon=-2.0,
                 categories=["hvac"],
             )
             for i in range(3)
         ]
         with patch.object(lookup, "search_vendors", return_value=mock_vendors):
             count = lookup.vendor_count_by_location(
-                location="Houston, TX",
+                location="Example Region",
                 category="hvac",
                 radius_km=40.0,
             )

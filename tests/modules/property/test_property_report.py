@@ -30,6 +30,22 @@ def _cfg(tmp_path, screening=None, **extra_outputs):
     return cfg
 
 
+@pytest.mark.parametrize(
+    "path",
+    [EXAMPLE, Path("src/assethold/base_configs/modules/property/property.yml")],
+)
+def test_property_workflow_uses_the_invented_grid(path):
+    settings = yaml.safe_load(path.read_text(encoding="utf-8"))["property"]
+    sites = [settings["subject"], *settings["market_data"]["comparable_sales"]]
+    # One subject and three comparisons, within three 0.001° steps of (1, -2).
+    assert len(sites) == 4
+    assert all(site["address"].startswith("Demo Site ") for site in sites)
+    assert all(
+        abs(site["lat"] - 1) <= 0.003 and abs(site["lon"] + 2) <= 0.003
+        for site in sites
+    )
+
+
 def test_screen_has_no_verdict_without_a_threshold():
     status, details = screen(300000.0, None)
     assert status == "NO_VERDICT"

@@ -48,7 +48,7 @@ class DrawdownResult:
         Non-positive float in [-1, 0].  0 means no drawdown observed.
     peak_date:
         Index label of the cumulative-value peak before the trough.
-        None when drawdown is zero or index has no date information.
+        None for zero drawdown or a peak at the undated opening balance.
     trough_date:
         Index label of the cumulative-value trough.
         None when drawdown is zero or index has no date information.
@@ -280,15 +280,7 @@ def max_drawdown(returns: pd.Series) -> float:
     float
         Non-positive value in [-1, 0].  0 means no drawdown.
     """
-    _validate_returns(returns, "returns")
-    cumulative = (1.0 + returns).cumprod()
-    running_max = cumulative.cummax()
-    # Guard against division by zero when price reaches 0 (total loss).
-    # Where running_max == 0 the portfolio is already worthless: drawdown = -1.
-    safe_max = running_max.replace(0.0, np.nan)
-    drawdown = (cumulative - running_max) / safe_max
-    drawdown = drawdown.fillna(-1.0)
-    return float(drawdown.min())
+    return max_drawdown_with_dates(returns).drawdown
 
 
 def max_drawdown_with_dates(returns: pd.Series) -> DrawdownResult:
@@ -308,12 +300,12 @@ def max_drawdown_with_dates(returns: pd.Series) -> DrawdownResult:
         .peak_date   -- index label of the equity peak (None if drawdown=0)
         .trough_date -- index label of the trough after the peak (None if 0)
     """
-    _validate_returns(returns, "returns")
+    if returns is None or returns.empty or returns.isna().any() or not np.isfinite(returns).all():
+        raise ValueError("not available: missing or non-finite returns")
     cumulative = (1.0 + returns).cumprod()
-    running_max = cumulative.cummax()
-    safe_max = running_max.replace(0.0, np.nan)
-    drawdown_series = (cumulative - running_max) / safe_max
-    drawdown_series = drawdown_series.fillna(-1.0)
+    # The opening unit of capital has no return observation or index label.
+    running_max = cumulative.cummax().clip(lower=1.0)
+    drawdown_series = (cumulative - running_max) / running_max
 
     mdd = float(drawdown_series.min())
 
@@ -325,7 +317,7 @@ def max_drawdown_with_dates(returns: pd.Series) -> DrawdownResult:
 
     # Peak is the running-max location up to (and including) the trough
     peak_loc = int(cumulative.iloc[: trough_loc + 1].argmax())
-    peak_idx = returns.index[peak_loc]
+    peak_idx = returns.index[peak_loc] if cumulative.iloc[peak_loc] >= 1.0 else None
 
     return DrawdownResult(
         drawdown=mdd,

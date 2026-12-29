@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 # ABOUTME: Targeted tests for deterministic security/correctness fixes from the
 # ABOUTME: 2026-05-23 assethold review (remaining findings after issue #52).
 """Synthetic-data-only tests for the remediation of the remaining
@@ -152,7 +153,7 @@ class TestGeocoderHardening:
         resp = self._resp(b"<html>error</html>", status=503)
         with patch("urllib.request.urlopen", return_value=resp):
             with pytest.raises(GeocodeError) as exc:
-                g._call_nominatim("123 Main St")
+                g._call_nominatim("Demo Site A")
         assert "503" in str(exc.value)
 
     def test_non_json_body_raises_geocode_error(self):
@@ -163,17 +164,17 @@ class TestGeocoderHardening:
         resp = self._resp(b"<html>not json</html>", status=200)
         with patch("urllib.request.urlopen", return_value=resp):
             with pytest.raises(GeocodeError):
-                g._call_nominatim("123 Main St")
+                g._call_nominatim("Demo Site A")
 
     def test_valid_json_passes_through(self):
         from assethold.property.geocoder import Geocoder
 
         g = Geocoder()
         g._throttle = lambda: None
-        payload = json.dumps([{"lat": "30.0", "lon": "-95.0",
+        payload = json.dumps([{"lat": "1.0", "lon": "-2.0",
                                "display_name": "x", "address": {}}]).encode()
         resp = self._resp(payload, status=200)
         with patch("urllib.request.urlopen", return_value=resp):
-            result = g._call_nominatim("123 Main St")
+            result = g._call_nominatim("Demo Site A")
         assert result is not None
-        assert result["lat"] == "30.0"
+        assert result["lat"] == "1.0"

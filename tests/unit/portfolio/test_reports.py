@@ -1,6 +1,6 @@
 """Direct unit tests for ``assethold.portfolio.reports`` (#14).
 
-Every transaction below is SYNTHETIC: invented dates, quantities, prices and
+SYNTHETIC transactions use invented dates, quantities, prices and
 account numbers in the newer Fidelity export layout. Prices are stubbed, so
 no network call is made.
 """
@@ -167,3 +167,68 @@ def test_main_prints_report(report_inputs: tuple[Path, Path], monkeypatch: pytes
     reports.main()
     out = capsys.readouterr().out
     assert "CURRENT POSITIONS" in out and "NEW MONEY SPLIT — $500.00" in out
+
+
+def test_missing_quote_suppresses_totals_and_alerts(report_inputs, monkeypatch):
+    # SYNTHETIC 50 × unknown minus 500 is unknown, as is the 4000 + 50 × unknown total.
+    monkeypatch.setattr(reports, "fetch_prices",
+                        lambda symbols: {k: v for k, v in PRICES.items() if k != "LOSSCO"})
+    text = reports.generate_report(*report_inputs)
+    assert "-100.00%" not in text and "HARVEST LOSS" not in text
+    for label in ("Total Portfolio Value", "Total Gain/Loss"):
+        assert "not available" in _line(text, label) and "LOSSCO" in _line(text, label)
+    assert "current " not in text.split("ALLOCATION vs TARGET")[1].split("LEGACY")[0]
+
+
+def test_stale_live_quote_is_unavailable(monkeypatch):
+    # SYNTHETIC 10 days old > the 5-day fetch window. No current price.
+    import pandas as pd
+    from unittest.mock import Mock
+    from assethold.portfolio import allocation
+
+    provider = Mock()
+    provider.Ticker.return_value.history.return_value = pd.DataFrame(
+        {"Close": [10]}, index=[pd.Timestamp.today() - pd.Timedelta(days=10)])
+    monkeypatch.setattr(allocation, "yf", provider)
+    assert "SYN" not in allocation.fetch_prices(["SYN"])
+
+
+def test_missing_split_price_has_no_share_count():
+    # SYNTHETIC 100 / unknown is undefined, even for a 100% split.
+    split = reports.new_money_split(100, {"SYN": 1}, {})
+    assert split.allocations == [("SYN", 100, None)]
+
+
+def test_live_quote_uses_exchange_day_and_ledger_freshness(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+
+    import numpy as np
+    import pandas as pd
+    from assethold.portfolio import allocation
+
+    # SYNTHETIC Jan 5 at 16:00 UTC is Jan 6 at 02:00 on this exchange.
+    now = datetime(2024, 1, 5, 16, tzinfo=timezone.utc)
+    exchange = timezone(timedelta(hours=10))
+    clock = Mock()
+    clock.now.side_effect = lambda tz: now.astimezone(tz)
+    monkeypatch.setattr(allocation, "datetime", clock, raising=False)
+    provider = Mock()
+    monkeypatch.setattr(allocation, "yf", provider)
+    for day, expected in ((6, {"SYN": 10}), (7, {}), (2, {"SYN": 10}), (1, {})):
+        stamp = pd.Timestamp(2024, 1, day, tz=exchange)
+        provider.Ticker.return_value.history.return_value = pd.DataFrame(
+            {"Close": [np.int32(10)]}, index=[stamp])
+        assert allocation.fetch_prices(["SYN"]) == expected
+    for bad in (True, np.bool_(True), np.ma.masked, np.nan, None, np.inf,
+                timedelta(days=1), np.timedelta64(1, "ns"), now,
+                np.datetime64("2021-01-01"), 1j, np.complex128(1), " "):
+        provider.Ticker.return_value.history.return_value = pd.DataFrame(
+            {"Close": [bad]}, index=[pd.Timestamp(2024, 1, 6, tz=exchange)],
+            dtype=object,
+        )
+        assert allocation.fetch_prices(["SYN"]) == {}
+        assert allocation.quote_issue(bad, now.date())
+        assert allocation.quote_issue(now.date(), bad)
+        with pytest.raises(ValueError):
+            allocation.fetch_prices([bad])

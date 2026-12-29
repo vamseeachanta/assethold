@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Per-symbol variance drivers of a projected portfolio (issue #13).
 
 Covers: the covariance matrix against pandas, risk contributions that sum

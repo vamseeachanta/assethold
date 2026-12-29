@@ -27,29 +27,31 @@ with `check_frontage`, not with total square yards.
 
 ### A worked case
 
-A parcel 120 ft between two roads, measured at three stations: 58.0 ft deep at the west
-road, 60.5 ft at the midpoint, 63.5 ft at the east road.
+This SYNTHETIC parcel starts as a 144 by 70 ft rectangle. The south side
+is encroached by 14 ft at the west road, 8 ft at the midpoint and nothing
+at the east road. The two trapezoids have areas of 72 × (56 + 62) / 2
+and 72 × (62 + 70) / 2, giving 4,248 + 4,752 = 9,000 square feet.
 
 ```python
 from assethold.property.subdivide import Parcel
 
-p = Parcel(stations=[0, 60, 120], depths=[58.0, 60.5, 63.5])
-p.area_sqft          # 7275.0
-p.area_sqyd          # 808.33
-p.frontage("west")   # 58.0
-p.frontage("east")   # 63.5
+p = Parcel(stations=[0, 72, 144], depths=[56.0, 62.0, 70.0])
+p.area_sqft          # 9000.0
+p.area_sqyd          # 1000.0
+p.frontage("west")   # 56.0
+p.frontage("east")   # 70.0
 ```
 
-Three lots off the **east** road get 21.2 ft of frontage each and clear a 6 m minimum.
-Three off the **west** road get 19.3 ft — 5.89 m — and **fail by eleven centimetres**.
-
-The parcel supports **five** lots, not six. Nothing about the 808 sq yd total says so.
+Three lots along the east road each get 70 / 3 ft, or 7.112 m. Three on the
+west would each get 56 / 3 ft, or 5.6896 m. The 6 m example minimum allows
+**two west and three east**. Using the mean depth of 62.5 ft would incorrectly
+give 6.35 m per lot on both sides.
 
 ---
 
 ## Step 1 — measure depth at stations, not once
 
-Three stations on a 120 ft edge is a sketch, not a survey. Area is computed by the
+Three stations on a 144 ft edge give a rough sketch. Area is computed by the
 trapezoidal rule between stations, which assumes the boundary runs straight from one to
 the next — it usually does not.
 
@@ -64,12 +66,12 @@ in the file. A tape reading reported as a survey figure will be relied on as one
 
 ## Step 2 — test frontage before area
 
-`max_lots_on_edge` answers the question that actually decides the layout: given the
-minimum frontage rule, how many lots does *this* edge support? Run it on both edges and
-take the smaller. The area check is a sanity test afterwards, not the driver.
+Run `max_lots_on_edge` for each road. In this example the divisions can
+differ, so count two on one side and three on the other. If the depths
+are missing or out of date, report “not available” and give the reason.
 
-If the deed area and the measured area disagree, **price on the measured area**. The
-shortfall is land standing outside the fence, and a buyer will pay for what is inside it.
+For the example, the rectangle covers 144 × 70 / 9 = 1,120 square yards.
+The missing 120 square yards amount to 120 × 9 / 144 = 7.5 ft of mean depth.
 
 ---
 
@@ -78,10 +80,10 @@ shortfall is land standing outside the fence, and a buyer will pay for what is i
 ```python
 from assethold.property.earthwork import fill, road_formation, road_length_table
 
-q = fill(area_sqft=7275, depth_ft=4.0)
-q.cft          # 32592  — ordered, includes 1.12 shrinkage
-q.loads()      # 325.9  — at a nominal 100 cft trailer
-q.basis        # "7,275 sq ft x 4 ft x 1.12"
+q = fill(area_sqft=p.area_sqft, depth_ft=4.0)
+round(q.cft)   # 40320  — ordered, includes 1.12 shrinkage
+round(q.loads(), 1)  # 403.2  — at a nominal 100 cft trailer
+q.basis        # "9,000 sq ft x 4 ft x 1.12"
 ```
 
 Three traps, each with a function whose whole purpose is to stop it:
@@ -95,7 +97,7 @@ site finishes below level.
 ### 2. The trailer is not the size everyone says it is
 
 A "load" is nominally 100 cft. Trailers vary and nobody measures one. An 80 cft trailer
-turns a 326-load job into 407 — **25% more haulage**, appearing nowhere except a site that
+turns 403.2 loads into 504 — **25% more haulage**, appearing nowhere except a site that
 never reaches level.
 
 ```python
@@ -146,3 +148,7 @@ Parcel identities, owners, deeds and prices belong in the relevant **private** r
 This module holds the method. See the convention in
 [`modules/net_lease`](../api/net_lease.md): *"Abstracted tenant profile — no
 client-identifying data."*
+
+## Continual improvement
+
+Keep the frontage and earthwork examples tied to the same invented cross sections.

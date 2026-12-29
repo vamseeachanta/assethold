@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Unit tests for covered call analyser.
 
 All tests use synthetic/mock option chain data — no network calls.

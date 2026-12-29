@@ -1,203 +1,293 @@
 #!/usr/bin/env python3
-"""Portfolio Returns Analyzer — deterministic, offline, self-contained.
+"""Build the deterministic, offline returns dashboard from frozen inputs.
 
-Reads a config (YAML) + a FROZEN benchmark price file, computes returns
-(XIRR/TWR), a dollar-matched benchmark clone, cash drag, drawdown & volatility,
-and emits a single self-contained interactive dashboard.html (ECharts vendored).
-
-DETERMINISM GUARANTEES (any AI provider / machine reproduces byte-identical output):
-  * No network. Benchmark prices are read from benchmark_prices.json (frozen).
-  * No system clock / no randomness. The "generated" label is config.portfolio.as_of.
-  * Stable iteration order (everything sorted); fixed rounding; pinned ECharts file.
-Only dependency: PyYAML (stdlib otherwise). Usage:  python analyze.py [config.yaml]
+Run python analyze.py [config.yaml]. Only PyYAML is needed beyond the
+standard library and the repository's shared return calculations.
 """
-import json, os, sys, bisect, statistics
-from datetime import date, datetime, timezone
+import bisect
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
+import json
+import math
+from pathlib import Path
+import statistics
+import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+import yaml
 
-def to_date(v):
-    if isinstance(v, date): return v
-    if isinstance(v, datetime): return v.date()
-    return date.fromisoformat(str(v))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "src"))
+from assethold.returns import amount, modified_dietz, time_weighted_return, xirr
 
-# ---------- load inputs (deterministic; no network) ----------
-def load_yaml(path):
-    import yaml
-    with open(path) as fh: return yaml.safe_load(fh)
 
-cfg_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "config.example.yaml")
-CFG = load_yaml(cfg_path)
-PRICES = json.load(open(os.path.join(HERE, "benchmark_prices.json")))
+def to_date(value):
+    """Accept a calendar date or ISO date string without a time component."""
+    if type(value) is date:
+        return value
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    raise ValueError("not available: invalid calendar date")
+
+
+def ms(day):
+    return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+cfg_path = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "config.example.yaml"
+CFG = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+# PyYAML parses unquoted timestamps itself. Give quoted ISO timestamps
+# the same calendar date, without converting to a different time zone.
+as_of = CFG["portfolio"]["as_of"]
+if isinstance(as_of, str) and as_of[10:11] in ("T", " "):
+    as_of = datetime.fromisoformat(as_of)
+if not isinstance(as_of, (date, str)):
+    raise ValueError("not available: invalid report date")
+AS_OF = to_date(as_of.date() if isinstance(as_of, datetime) else as_of)
 BENCH = CFG["benchmark"]["primary"]
-PX = {to_date(k): v for k, v in PRICES[BENCH].items()}
+try:
+    with (HERE / "benchmark_prices.json").open(encoding="utf-8") as file:
+        PRICES = json.load(file)
+except FileNotFoundError:
+    PRICES = {}
+PX = {to_date(k): v for k, v in PRICES.get(BENCH, {}).items()}
 PXD = sorted(PX)
 
-def price_at(d):
-    """Nearest frozen month-end price to date d (deterministic)."""
-    if d in PX: return PX[d]
-    i = bisect.bisect_left(PXD, d)
-    cand = []
-    if i < len(PXD): cand.append(PXD[i])
-    if i > 0: cand.append(PXD[i-1])
-    best = min(cand, key=lambda x: abs((x-d).days))
-    return PX[best]
 
-# ---------- math ----------
-def xirr(cf):
-    cf = sorted(cf)
-    t0 = cf[0][0]
-    yrs = lambda d: (d - t0).days / 365.0
-    f  = lambda r: sum(a / (1+r)**yrs(d) for d, a in cf)
-    df = lambda r: sum(-yrs(d) * a / (1+r)**(yrs(d)+1) for d, a in cf)
-    r = 0.1
-    for _ in range(200):
-        d1 = df(r)
-        if abs(d1) < 1e-12: break
-        nr = max(r - f(r)/d1, -0.999)
-        if abs(nr - r) < 1e-10: r = nr; break
-        r = nr
-    return r
+def price_at(day):
+    """Use a current close or the latest completed month-end, allowing weekends."""
+    i = bisect.bisect_right(PXD, day)
+    if not i:
+        raise ValueError(f"not available: no prior benchmark price for {day}")
+    quoted = PXD[i - 1]
+    month_end = day.replace(day=1) - timedelta(days=1)
+    if (day + timedelta(days=1)).month != day.month:
+        month_end = day
+    # Monthly closes can precede calendar month-end when markets are closed.
+    if quoted < month_end - timedelta(days=3):
+        raise ValueError(f"not available: stale benchmark price for {day}")
+    price = amount(PX[quoted], f"benchmark price for {quoted}")
+    if price <= 0:
+        raise ValueError(f"not available: invalid benchmark price for {quoted}")
+    return price
 
-def modified_dietz(begin, end, flows, d0, d1):
-    days = (d1 - d0).days or 1
-    net = sum(a for _, a in flows)
-    w = sum((d1 - d).days / days * a for d, a in flows)
-    denom = begin + w
-    return (end - begin - net) / denom if denom else 0.0
 
-def clone_value(flows, end_d):
-    """Dollar-matched: invest each dated flow into the benchmark at that date's price."""
-    shares = 0.0
-    for d, a in sorted(flows):
-        p = price_at(d)
-        if p: shares = max(0.0, shares + a / p)
-    return shares * price_at(end_d)
+def benchmark_curve(start, end, opening, flows):
+    """Replay nonnegative capital and signed flows between two calendar dates.
 
-def ms(d):  # UTC-pinned epoch ms — identical on any machine/timezone (determinism)
-    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+    Amounts must be finite reals. Flow pairs (date, amount) follow the opening
+    date and include the end date. The opening balance already includes day one.
+    """
+    if type(start) is not date or type(end) is not date or start >= end:
+        raise ValueError("not available: invalid benchmark interval")
+    validated = amount(opening, "opening balance")
+    # A combined opening is already exact. A float round trip can lose cents.
+    capital = opening if isinstance(opening, Fraction) else Fraction(str(validated))
+    if capital < 0:
+        raise ValueError("not available: negative opening balance")
+    # Use the decimal amounts and closes as exact ratios. Rounding each trade
+    # to binary shares can leave a short position after an exact withdrawal.
+    if isinstance(flows, (str, bytes, dict)):
+        raise ValueError("not available: expected dated cash flows")
+    by_day = defaultdict(Fraction)
+    try:
+        for day, cash in flows:
+            if type(day) is not date or not start < day <= end:
+                raise ValueError("invalid flow date")
+            by_day[day] += Fraction(str(amount(cash, "cash flow")))
+    except (TypeError, ValueError):
+        raise ValueError("not available: invalid dated cash flow") from None
 
-# ---------- per-account build ----------
+    shares = capital / Fraction(str(price_at(start))) if capital else Fraction()
+    curve, working = [], []
+    dates = {d for d in PXD if start < d < end} | {start, end}
+    for day in sorted(dates | by_day.keys()):
+        cash = by_day.get(day)
+        if cash:
+            shares += cash / Fraction(str(price_at(day)))
+            if shares < 0:
+                raise ValueError("not available: withdrawal exceeds benchmark value")
+            capital += cash
+        if day not in dates:
+            continue
+        value = shares * Fraction(str(price_at(day))) if shares or day == end else Fraction()
+        curve.append([ms(day), float(round(value, 2))])
+        working.append([ms(day), float(round(capital, 2))])
+    return curve, working
+
+
+def read_account(acc):
+    """Read a member's dated year-end mapping and optional list of signed flows.
+
+    Dates are calendar dates or ISO date strings. Amounts must be finite reals.
+    """
+    if not isinstance(acc, dict) or not isinstance(acc.get("year_end"), dict):
+        raise ValueError("not available: missing or invalid year-end values")
+    balances = {}
+    for key, value in acc["year_end"].items():
+        day = to_date(key)
+        if day <= AS_OF:
+            balances[day] = amount(value, "year-end value")
+    dates = sorted(balances)
+    if not dates or dates[-1] != AS_OF:
+        raise ValueError("not available: missing or stale valuation at the report date")
+    if len(dates) < 2 or any(b.year != a.year + 1 for a, b in zip(dates, dates[1:])):
+        raise ValueError("not available: missing opening or intermediate year-end value")
+    flows = []
+    external = acc.get("external_flows", [])
+    if not isinstance(external, list):
+        raise ValueError("not available: expected a list of cash flows")
+    for flow in external:
+        if not isinstance(flow, dict):
+            raise ValueError("not available: invalid cash flow")
+        day = to_date(flow.get("date"))
+        if dates[0] < day <= dates[-1]:
+            flows.append((day, amount(flow.get("amount"), "cash flow")))
+    return balances, sorted(flows)
+
+
+def measure(issues, key, calculation, *args):
+    try:
+        return calculation(*args)
+    except ValueError as exc:
+        issues[key] = str(exc)
+        return None
+
+
+def rounded(value):
+    return round(value, 4) if value is not None else None
+
+
 def build_account(acc):
-    ye = {to_date(k): float(v) for k, v in acc["year_end"].items()}
-    cash = {to_date(k): float(v) for k, v in (acc.get("cash") or {}).items()}
-    flows = sorted((to_date(f["date"]), float(f["amount"])) for f in (acc.get("external_flows") or []))
-    dates = sorted(ye)
-    years = []
-    for i in range(1, len(dates)):
-        d0, d1 = dates[i-1], dates[i]
-        start, end = ye[d0], ye[d1]
-        fl = [(d, a) for d, a in flows if d0 < d <= d1]
-        nf = sum(a for _, a in fl)
-        gain = end - start - nf
-        twr = modified_dietz(start, end, fl, d0, d1)
-        cf = [(d0, -start)] + [(d, -a) for d, a in fl] + [(d1, end)]
-        xr = xirr(cf)
-        c = cash.get(d1)
-        rec = {"year": d1.year, "start": round(start, 2), "end": round(end, 2),
-               "net_flow": round(nf, 2), "gain": round(gain, 2),
-               "twr": round(twr, 4), "xirr": round(xr, 4)}
-        if c is not None:
-            rec.update({"cash": round(c, 2), "invested": round(end - c, 2),
-                        "cash_pct": round(c/end, 4) if end else 0})
-        years.append(rec)
-    # risk from TWR index (annual resolution)
-    rets = [r["twr"] for r in years]
-    idx, peak, mdd = 1.0, 1.0, 0.0
-    for r in rets:
-        idx *= (1+r); peak = max(peak, idx); mdd = min(mdd, idx/peak - 1)
-    vol = statistics.pstdev(rets) if len(rets) > 1 else 0.0
-    # lifetime + clone
-    life_cf = [(dates[0], -ye[dates[0]])] + [(d, -a) for d, a in flows] + [(dates[-1], ye[dates[-1]])]
-    life = xirr(life_cf)
-    clone_end = round(clone_value(flows, dates[-1]), 2)
-    net_contrib = round(sum(a for _, a in flows), 2)
-    # monthly "you vs benchmark" series (deterministic, frozen prices)
-    curve, wc = [], []
-    shares, cum, fi = 0.0, 0.0, 0
-    span = [d for d in PXD if dates[0] <= d <= dates[-1]]
-    fl_sorted = flows
-    for d in span:
-        while fi < len(fl_sorted) and fl_sorted[fi][0] <= d:
-            fd, fa = fl_sorted[fi]; shares = max(0.0, shares + fa/price_at(fd)); cum += fa; fi += 1
-        curve.append([ms(d), round(shares*price_at(d), 2)])
-        wc.append([ms(d), round(cum, 2)])
-    cc = 0.0; events = []
-    for d, a in flows:
-        cc += a; events.append({"t": ms(d), "amt": round(a, 2), "cum": round(cc, 2),
-                                "type": "in" if a >= 0 else "out"})
-    marks = [[ms(d), round(ye[d], 2)] for d in dates]
-    return {"id": acc["id"], "type": acc.get("type", ""), "years": years,
-            "risk": {"max_drawdown": round(mdd, 4), "vol_annual": round(vol, 4)},
-            "lifetime_xirr": round(life, 4), "net_contributed": net_contrib,
-            "clone_end": clone_end, "end_value": round(ye[dates[-1]], 2),
-            "daily": {"clone": curve, "working_capital": wc, "events": events, "actual": marks}}
+    """Build a named account or a nonempty list of members with matching dates.
 
-accts = [build_account(a) for a in CFG["accounts"]]
-ACC = {a["id"]: a for a in accts}
+    Each member follows read_account. Optional cash maps calendar dates to
+    finite real balances. Invalid cash affects only the cash figures.
+    """
+    if (not isinstance(acc, dict) or not isinstance(acc.get("id"), str)
+            or not acc["id"].strip() or not isinstance(acc.get("type", ""), str)):
+        raise ValueError("not available: invalid account or identifier")
+    issues = {}
+    daily = {"clone": [], "working_capital": [], "events": [], "actual": []}
+    risk = {"max_drawdown": None, "vol_annual": None}
+    result = {"id": acc["id"], "type": acc.get("type", ""), "years": [],
+              "risk": risk, "lifetime_xirr": None, "lifetime_twr": None,
+              "net_contributed": None, "clone_end": None, "end_value": None,
+              "daily": daily, "issues": issues}
+    try:
+        members = acc.get("members", [acc])
+        if not isinstance(members, list):
+            raise ValueError("not available: expected a list of accounts")
+        accounts = [read_account(a) for a in members]
+        if not accounts or any(b.keys() != accounts[0][0].keys() for b, _ in accounts):
+            raise ValueError("not available: combined valuations need matching dates")
+        dates = sorted(accounts[0][0])
+        # Sum the same decimal amounts used to settle the benchmark flows.
+        totals = {d: sum(Fraction(str(b[d])) for b, _ in accounts) for d in dates}
+        balances = {d: amount(total, "account balance") for d, total in totals.items()}
+        flows = sorted(flow for _, account_flows in accounts for flow in account_flows)
+    except (ValueError, KeyError) as exc:
+        reason = str(exc)
+        issues["end_value"] = reason if reason.startswith("not available") else "not available: invalid account date"
+        return result
 
-# combined (sum by year, recompute twr/xirr/risk)
-def combined(accts):
-    yrs = sorted({r["year"] for a in accts for r in a["years"]})
-    allflows = sorted((to_date(f["date"]), float(f["amount"]))
-                      for a in CFG["accounts"] for f in (a.get("external_flows") or []))
-    def total_end(y):
-        s = 0.0
-        for a in CFG["accounts"]:
-            ye = {to_date(k): float(v) for k, v in a["year_end"].items()}
-            m = [ye[d] for d in ye if d.year == y]
-            if m: s += m[0]
-        return s
-    rows = []
-    for y in yrs:
-        start, end = total_end(y-1), total_end(y)
-        fl = [(d, a) for d, a in allflows if d.year == y]
-        nf = sum(a for _, a in fl)
-        twr = modified_dietz(start, end, fl, date(y-1, 12, 31), date(y, 12, 31))
-        xr = xirr([(date(y-1, 12, 31), -start)] + [(d, -a) for d, a in fl] + [(date(y, 12, 31), end)])
-        rows.append({"year": y, "start": round(start, 2), "end": round(end, 2),
-                     "net_flow": round(nf, 2), "gain": round(end-start-nf, 2),
-                     "twr": round(twr, 4), "xirr": round(xr, 4)})
-    rets = [r["twr"] for r in rows]; idx=peak=1.0; mdd=0.0
-    for r in rets: idx*=(1+r); peak=max(peak,idx); mdd=min(mdd, idx/peak-1)
-    # combined daily
-    curve, wc = [], []; shares=cum=0.0; fi=0
-    span = [d for d in PXD if rows and date(rows[0]["year"]-1,12,31) <= d]
-    for d in span:
-        while fi < len(allflows) and allflows[fi][0] <= d:
-            fd, fa = allflows[fi]; shares=max(0.0, shares+fa/price_at(fd)); cum+=fa; fi+=1
-        curve.append([ms(d), round(shares*price_at(d),2)]); wc.append([ms(d), round(cum,2)])
-    cc=0.0; events=[]
-    for d,a in allflows: cc+=a; events.append({"t":ms(d),"amt":round(a,2),"cum":round(cc,2),"type":"in" if a>=0 else "out"})
-    marks=[[ms(date(y,12,31)), round(total_end(y),2)] for y in yrs]
-    life = xirr([(date(yrs[0]-1,12,31), -total_end(yrs[0]-1))] + [(d,-a) for d,a in allflows] + [(date(yrs[-1],12,31), total_end(yrs[-1]))])
-    return {"id":"combined","type":"all","years":rows,
-            "risk":{"max_drawdown":round(mdd,4),"vol_annual":round(statistics.pstdev(rets) if len(rets)>1 else 0,4)},
-            "lifetime_xirr":round(life,4),"net_contributed":round(sum(a for _,a in allflows),2),
-            "clone_end":round(clone_value(allflows, date(yrs[-1],12,31)),2),"end_value":round(total_end(yrs[-1]),2),
-            "daily":{"clone":curve,"working_capital":wc,"events":events,"actual":marks}}
-ACC["combined"] = combined(accts)
+    cash = acc.get("cash", {})
+    try:
+        if not isinstance(cash, dict):
+            raise ValueError
+        cash = {to_date(k): v for k, v in cash.items()}
+    except ValueError:
+        issues["cash"] = "not available: invalid dated cash balances"
+        cash = {}
+    returns = []
+    wealth = peak = 1.0
+    drawdowns = []
+    for d0, d1 in zip(dates, dates[1:]):
+        start, end = balances[d0], balances[d1]
+        period = [(d, a) for d, a in flows if d0 < d <= d1]
+        net = math.fsum(a for _, a in period)
+        cf = [(d0, -start)] + [(d, -a) for d, a in period] + [(d1, end)]
+        rate = measure(issues, f"{d1.year} TWR", modified_dietz, start, end, period, d0, d1)
+        xr = measure(issues, f"{d1.year} XIRR", xirr, cf)
+        returns.append(rate)
+        if rate is not None and len(drawdowns) == len(returns) - 1:
+            wealth *= 1 + rate
+            peak = max(peak, wealth)
+            drawdowns.append(wealth / peak - 1)
+        row = {"year": d1.year, "start": round(start, 2), "end": round(end, 2),
+               "net_flow": round(net, 2), "gain": round(end - start - net, 2),
+               "twr": rounded(rate), "xirr": rounded(xr),
+               "drawdown": rounded(drawdowns[-1]) if len(drawdowns) == len(returns) else None}
+        if d1 in cash:
+            c = measure(issues, f"{d1.year} cash", amount, cash[d1], "cash balance")
+            if c is not None:
+                row.update(cash=round(c, 2), invested=round(end - c, 2),
+                           cash_pct=round(c / end, 4) if end else None)
+        result["years"].append(row)
 
-DATA = {"meta": {"owner": CFG["portfolio"]["owner"], "as_of": str(CFG["portfolio"]["as_of"]),
+    twr = measure(issues, "lifetime_twr", time_weighted_return, returns)
+    result["lifetime_twr"] = rounded(twr)
+    if twr is not None:
+        risk["max_drawdown"] = rounded(min(drawdowns))
+        if len(returns) > 1:
+            risk["vol_annual"] = rounded(statistics.pstdev(returns))
+        else:
+            issues["vol_annual"] = "not available: need two annual returns"
+    else:
+        issues["risk"] = "not available: incomplete annual returns"
+
+    first, last = dates[0], dates[-1]
+    opening, closing = balances[first], balances[last]
+    cf = [(first, -opening)] + [(d, -a) for d, a in flows] + [(last, closing)]
+    result["lifetime_xirr"] = rounded(measure(issues, "lifetime_xirr", xirr, cf))
+    result["end_value"] = round(closing, 2)
+    capital = totals[first]
+    for day, value in flows:
+        capital += Fraction(str(value))
+        daily["events"].append({"t": ms(day), "amt": round(value, 2),
+                                "cum": float(round(capital, 2)), "type": "in" if value >= 0 else "out"})
+    result["net_contributed"] = float(round(capital, 2))
+    daily["actual"] = [[ms(d), round(balances[d], 2)] for d in dates]
+    clone = measure(issues, "clone_end", benchmark_curve, first, last, totals[first], flows)
+    if clone is not None:
+        daily["clone"], daily["working_capital"] = clone
+        result["clone_end"] = daily["clone"][-1][1]
+    return result
+
+
+ACC = {}
+for member in CFG["accounts"]:
+    account = build_account(member)
+    aid = account["id"]
+    if aid == "combined" or aid in ACC:
+        raise ValueError("not available: duplicate or reserved account ID")
+    ACC[aid] = account
+ACC["combined"] = build_account({"id": "combined", "type": "all", "members": CFG["accounts"]})
+DATA = {"meta": {"owner": CFG["portfolio"]["owner"], "as_of": str(AS_OF),
                  "benchmark": BENCH, "cash_rate": CFG["benchmark"].get("cash_rate_apy")},
-        "order": [a["id"] for a in accts] + ["combined"],
-        "accounts": ACC}
+        "order": list(ACC), "accounts": ACC}
 
-# ---------- emit dashboard ----------
-ECHARTS = open(os.path.join(HERE, "echarts.min.js")).read()
-APP = open(os.path.join(HERE, "app.js")).read()
-TEMPLATE = open(os.path.join(HERE, "template.html")).read()
-html = (TEMPLATE
-        .replace("/*__ECHARTS__*/", ECHARTS)
-        .replace("/*__DATA__*/", json.dumps(DATA, sort_keys=True))
-        .replace("/*__APP__*/", APP)
+html = ((HERE / "template.html").read_text(encoding="utf-8")
+        .replace("/*__ECHARTS__*/", (HERE / "echarts.min.js").read_text(encoding="utf-8"))
+        .replace("/*__DATA__*/", json.dumps(DATA, sort_keys=True, allow_nan=False))
+        .replace("/*__APP__*/", (HERE / "app.js").read_text(encoding="utf-8"))
         .replace("__OWNER__", str(DATA["meta"]["owner"]))
-        .replace("__ASOF__", str(DATA["meta"]["as_of"]))
+        .replace("__ASOF__", str(AS_OF))
         .replace("__BENCH__", BENCH))
-out = os.path.join(HERE, CFG.get("options", {}).get("output", "dashboard.html"))
-with open(out, "w") as fh: fh.write(html)
+out = HERE / CFG.get("options", {}).get("output", "dashboard.html")
+with out.open("w", encoding="utf-8", newline="\n") as file:
+    file.write(html)
 print(f"wrote {out} ({round(len(html)/1024)} KB)")
-for aid in DATA["order"]:
-    a = ACC[aid]
-    print(f"  {aid:12} end ${a['end_value']:>10,.0f}  vs benchmark-clone ${a['clone_end']:>10,.0f}  "
-          f"lifetime XIRR {a['lifetime_xirr']*100:5.1f}%  MDD {a['risk']['max_drawdown']*100:5.1f}%")
+
+
+def display(value, fmt):
+    return "not available" if value is None else fmt.format(value)
+
+
+for aid, account in ACC.items():
+    print(f"  {aid:12} end {display(account['end_value'], '${:,.0f}')}  "
+          f"vs benchmark-clone {display(account['clone_end'], '${:,.0f}')}  "
+          f"lifetime XIRR {display(account['lifetime_xirr'], '{:.1%}')}  "
+          f"MDD {display(account['risk']['max_drawdown'], '{:.1%}')}")
+    for label, issue in account["issues"].items():
+        print(f"    {label}: {issue}")

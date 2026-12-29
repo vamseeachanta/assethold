@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """Unit tests for the property_timeline module (WRK-023).
 
 Tests cover:
@@ -157,12 +158,12 @@ class TestPropertyTimeline:
 
     def test_initial_timeline_is_empty(self) -> None:
         _, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="p1", address="1 Main St")
+        pt = PropertyTimeline(property_id="p1", address="Demo Site A")
         assert len(pt.changes) == 0
 
     def test_add_change_appends_and_sorts(self) -> None:
         DevelopmentChange, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="p1", address="1 Main St")
+        pt = PropertyTimeline(property_id="p1", address="Demo Site A")
         pt.add_change(self._make_change(2015))
         pt.add_change(self._make_change(2000))
         dates = [c.change_date.year for c in pt.changes]
@@ -170,7 +171,7 @@ class TestPropertyTimeline:
 
     def test_changes_in_range_filters_correctly(self) -> None:
         DevelopmentChange, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="p1", address="1 Main St")
+        pt = PropertyTimeline(property_id="p1", address="Demo Site A")
         for yr in [2000, 2005, 2010, 2015]:
             pt.add_change(self._make_change(yr))
         in_range = pt.changes_in_range(date(2003, 1, 1), date(2012, 1, 1))
@@ -178,14 +179,14 @@ class TestPropertyTimeline:
 
     def test_to_dict_contains_property_id_and_address(self) -> None:
         _, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="px", address="42 Test Ave")
+        pt = PropertyTimeline(property_id="px", address="Demo Site D")
         d = pt.to_dict()
         assert d["property_id"] == "px"
-        assert d["address"] == "42 Test Ave"
+        assert d["address"] == "Demo Site D"
 
     def test_to_dict_change_count_matches(self) -> None:
         _, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="p2", address="2 Main St")
+        pt = PropertyTimeline(property_id="p2", address="Demo Site B")
         for yr in [2000, 2010]:
             pt.add_change(self._make_change(yr))
         d = pt.to_dict()
@@ -193,7 +194,7 @@ class TestPropertyTimeline:
 
     def test_summary_describes_changes_by_type(self) -> None:
         DevelopmentChange, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="p3", address="3 Main St")
+        pt = PropertyTimeline(property_id="p3", address="Demo Site C")
         pt.add_change(self._make_change(2005, "construction"))
         pt.add_change(self._make_change(2010, "construction"))
         pt.add_change(self._make_change(2015, "demolition"))
@@ -217,7 +218,7 @@ class TestImagerySource:
         _, StubImagerySource, *_ = _import_imagery()
         stub = StubImagerySource()
         scenes = stub.fetch(
-            bbox=(29.74, 29.78, -95.39, -95.35),
+            bbox=(0.98, 1.02, -2.02, -1.98),
             start_year=2000,
             end_year=2010,
         )
@@ -228,7 +229,7 @@ class TestImagerySource:
         _, StubImagerySource, *_ = _import_imagery()
         stub = StubImagerySource()
         scenes = stub.fetch(
-            bbox=(29.74, 29.78, -95.39, -95.35),
+            bbox=(0.98, 1.02, -2.02, -1.98),
             start_year=2005,
             end_year=2010,
         )
@@ -385,7 +386,7 @@ class TestDevelopmentChangeDetector:
 class TestKMLExporter:
     def _make_timeline(self):
         DevelopmentChange, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="test-prop", address="1 Main St, TX")
+        pt = PropertyTimeline(property_id="test-prop", address="Demo Site A")
         pt.add_change(DevelopmentChange(
             change_date=date(2005, 6, 1),
             change_type="construction",
@@ -561,7 +562,7 @@ class TestPermitDataLoader:
 class TestTimelineReport:
     def _make_timeline(self):
         DevelopmentChange, PropertyTimeline = _import_module()
-        pt = PropertyTimeline(property_id="rpt-prop", address="99 Report Rd")
+        pt = PropertyTimeline(property_id="rpt-prop", address="Demo Report Site")
         pt.add_change(DevelopmentChange(
             change_date=date(2005, 6, 1),
             change_type="construction",
@@ -583,7 +584,7 @@ class TestTimelineReport:
         rpt = TimelineReport()
         timeline = self._make_timeline()
         html = rpt.render(timeline)
-        assert "99 Report Rd" in html
+        assert "Demo Report Site" in html
 
     def test_html_contains_change_title_or_description(self) -> None:
         TimelineReport = _import_report()

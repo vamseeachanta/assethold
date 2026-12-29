@@ -1,25 +1,14 @@
-"""
-Signal history store for daily portfolio strategy.
-
-Appends each day's combined signals to a persistent CSV so that
-subsequent runs can detect and surface changes:
-
-    BRKB: HOLD → BUILD ▲  (score +0.12 → +0.28)
-    XOM:  TRIM → HOLD      (score -0.31 → -0.18)
-
-History file: <history_dir>/signals.csv
-Columns: date, ticker, signal, score
-"""
+"""Dated price labels and scores, including legacy CSVs."""
 
 from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from assethold.analysis.daily_strategy.signals import PositionSignal
+from assethold.analysis.daily_strategy.signals import PositionSignal, SIGNAL_ORDER, neutral_label
 
 
 @dataclass(frozen=True)
@@ -44,24 +33,16 @@ class SignalChange:
 
     @property
     def improved(self) -> bool:
-        """True when the signal moved in the build direction."""
+        """True when the numeric score rose."""
         return self.curr_score > self.prev_score
 
     def format(self) -> str:
         direction = "↑" if self.improved else "↓"
         return (
-            f"{self.ticker}: {self.prev_signal} → {self.curr_signal} {direction}"
+            f"{self.ticker}: {neutral_label(self.prev_signal)} → {neutral_label(self.curr_signal)} {direction}"
             f"  (score {self.prev_score:+.3f} → {self.curr_score:+.3f})"
         )
 
-
-_SIGNAL_ORDER = {
-    "STRONG BUILD": 0,
-    "BUILD": 1,
-    "HOLD": 2,
-    "TRIM": 3,
-    "STRONG TRIM": 4,
-}
 
 _CSV_FIELDS = ["date", "ticker", "signal", "score"]
 
@@ -174,16 +155,17 @@ class HistoryStore:
     def _combine(signals: list[PositionSignal], today: date) -> list[SignalRecord]:
         """De-duplicate by ticker (same ticker in multiple accounts → one record)."""
         seen: dict[str, SignalRecord] = {}
-        tradeable = [s for s in signals if s.position.tradeable and s.snapshot is not None]
         # Sort so the stronger signal wins when de-duplicating
-        sorted_sigs = sorted(tradeable, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2))
+        sorted_sigs = sorted(signals, key=lambda s: SIGNAL_ORDER.get(neutral_label(s.signal), 2))
         for sig in sorted_sigs:
+            if not sig.position.tradeable or sig.snapshot is None or sig.score is None:
+                continue
             t = sig.position.ticker
             if t not in seen:
                 seen[t] = SignalRecord(
                     date=today,
                     ticker=t,
-                    signal=sig.signal,
+                    signal=neutral_label(sig.signal),
                     score=sig.score,
                 )
         return list(seen.values())
@@ -216,7 +198,7 @@ class HistoryStore:
                         SignalRecord(
                             date=date.fromisoformat(row["date"]),
                             ticker=row["ticker"],
-                            signal=row["signal"],
+                            signal=neutral_label(row["signal"]),
                             score=float(row["score"]),
                         )
                     )

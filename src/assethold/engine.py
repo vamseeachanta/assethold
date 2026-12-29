@@ -131,6 +131,11 @@ def _dispatch(basename: str, cfg_base: dict) -> dict:
     elif basename == "market_alerts":
         workflow = MarketAlertsWorkflow()
         cfg_base = workflow.router(cfg_base)
+    elif basename == "multifamily":
+        from assethold.modules.multifamily.multifamily import MultifamilyWorkflow
+
+        workflow = MultifamilyWorkflow()
+        cfg_base = workflow.router(cfg_base)
     elif basename == "factor_model":
         workflow = FactorModelWorkflow()
         cfg_base = workflow.router(cfg_base)
