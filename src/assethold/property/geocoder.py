@@ -100,7 +100,7 @@ class Geocoder:
         Geocode a US address string.
 
         Args:
-            address: Full US address (e.g. "123 Main St, Houston, TX 77001").
+            address: Full address supplied by the caller.
 
         Returns:
             GeocoderResult with lat/lon and county/state.

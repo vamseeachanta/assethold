@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """
 Tests for geocoder.py — Address geocoding and county assessor data.
 TDD: red → green → refactor
@@ -17,25 +18,25 @@ class TestGeocoderResult:
 
     def test_geocoder_result_stores_fields(self):
         result = GeocoderResult(
-            lat=29.7604,
-            lon=-95.3698,
-            display_name="123 Main St, Houston, TX 77001, USA",
-            county="Harris",
+            lat=1.0,
+            lon=-2.0,
+            display_name="Demo Site A, USA",
+            county="Example",
             state="TX",
             country="US",
             raw={},
         )
-        assert result.lat == pytest.approx(29.7604)
-        assert result.lon == pytest.approx(-95.3698)
-        assert result.county == "Harris"
+        assert result.lat == pytest.approx(1.0)
+        assert result.lon == pytest.approx(-2.0)
+        assert result.county == "Example"
         assert result.state == "TX"
 
     def test_geocoder_result_country_defaults_us(self):
         result = GeocoderResult(
-            lat=34.0522,
-            lon=-118.2437,
-            display_name="456 Oak Ave, Los Angeles, CA 90001, USA",
-            county="Los Angeles",
+            lat=2.0,
+            lon=-3.0,
+            display_name="Demo Site B",
+            county="Example",
             state="CA",
             country="US",
             raw={},
@@ -65,29 +66,29 @@ class TestGeocoderGeocode:
     def test_geocode_returns_geocoder_result_on_success(self):
         gc = Geocoder()
         mock_response = {
-            "lat": "29.7604",
-            "lon": "-95.3698",
-            "display_name": "123 Main St, Houston, Harris County, TX, 77001, USA",
+            "lat": "1.0",
+            "lon": "-2.0",
+            "display_name": "Demo Site A, Example County",
             "address": {
-                "county": "Harris County",
+                "county": "Example County",
                 "state": "Texas",
                 "country_code": "us",
             },
         }
 
         with patch.object(gc, "_call_nominatim", return_value=mock_response):
-            result = gc.geocode("123 Main St, Houston, TX 77001")
+            result = gc.geocode("Demo Site A")
 
         assert isinstance(result, GeocoderResult)
-        assert result.lat == pytest.approx(29.7604)
-        assert result.lon == pytest.approx(-95.3698)
+        assert result.lat == pytest.approx(1.0)
+        assert result.lon == pytest.approx(-2.0)
         assert result.state == "TX"
 
     def test_geocode_raises_geocode_error_on_no_results(self):
         gc = Geocoder()
         with patch.object(gc, "_call_nominatim", return_value=None):
             with pytest.raises(GeocodeError, match="No results"):
-                gc.geocode("99999 Nonexistent Blvd, Nowhere, XX 00000")
+                gc.geocode("Unmapped Demo Site")
 
     def test_geocode_raises_on_empty_address(self):
         gc = Geocoder()
@@ -97,34 +98,34 @@ class TestGeocoderGeocode:
     def test_geocode_strips_county_suffix(self):
         gc = Geocoder()
         mock_response = {
-            "lat": "29.7604",
-            "lon": "-95.3698",
+            "lat": "1.0",
+            "lon": "-2.0",
             "display_name": "...",
             "address": {
-                "county": "Harris County",
+                "county": "Example County",
                 "state": "Texas",
                 "country_code": "us",
             },
         }
         with patch.object(gc, "_call_nominatim", return_value=mock_response):
-            result = gc.geocode("123 Main St, Houston, TX 77001")
+            result = gc.geocode("Demo Site A")
 
-        assert result.county == "Harris"
+        assert result.county == "Example"
 
     def test_geocode_normalizes_state_abbreviation(self):
         gc = Geocoder()
         mock_response = {
-            "lat": "41.8827",
-            "lon": "-87.6233",
+            "lat": "3.0",
+            "lon": "-4.0",
             "display_name": "...",
             "address": {
-                "county": "Cook County",
+                "county": "Example County",
                 "state": "Illinois",
                 "country_code": "us",
             },
         }
         with patch.object(gc, "_call_nominatim", return_value=mock_response):
-            result = gc.geocode("100 N State St, Chicago, IL 60601")
+            result = gc.geocode("Demo Site D")
 
         assert result.state == "IL"
 
@@ -132,7 +133,7 @@ class TestGeocoderGeocode:
         gc = Geocoder()
         with patch.object(gc, "_call_nominatim", side_effect=Exception("timeout")):
             with pytest.raises(GeocodeError):
-                gc.geocode("123 Main St, Houston, TX 77001")
+                gc.geocode("Demo Site A")
 
 
 class TestGeocoderSupportedCounties:

@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """Tests for the net_lease module — NNLeaseProperty model.
 
 The sample property below is fictional: invented address, parcel and figures.
@@ -54,9 +55,9 @@ def sample_property(
 ) -> NNLeaseProperty:
     return NNLeaseProperty(
         asset_id="example-pharmacy-nn-001",
-        address="100 Example Parkway, Anytown, TX 75000",
-        lat=32.0,
-        lon=-97.0,
+        address="Demo Lease Site",
+        lat=1.0,
+        lon=-2.0,
         state="TX",
         city="Anytown",
         msa="Anytown MSA",
@@ -188,9 +189,9 @@ def test_property_invalid_lat_raises() -> None:
     with pytest.raises(ValueError, match="lat"):
         NNLeaseProperty(
             asset_id="x",
-            address="123 Main St",
+            address="Demo Site A",
             lat=999.0,
-            lon=-90.0,
+            lon=-2.0,
         )
 
 
@@ -198,16 +199,16 @@ def test_property_invalid_building_sqft_raises() -> None:
     with pytest.raises(ValueError, match="building_sqft"):
         NNLeaseProperty(
             asset_id="x",
-            address="123 Main St",
-            lat=30.0,
-            lon=-90.0,
+            address="Demo Site A",
+            lat=1.0,
+            lon=-2.0,
             building_sqft=-1,
         )
 
 
 def test_property_repr_contains_address(sample_property: NNLeaseProperty) -> None:
     r = repr(sample_property)
-    assert "Example Parkway" in r
+    assert "Demo Lease Site" in r
 
 
 def test_property_from_yaml_roundtrip(

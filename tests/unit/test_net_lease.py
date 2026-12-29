@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 # ABOUTME: Unit tests for the net lease financial model — tenants, financials, and property records.
 # ABOUTME: Covers dataclass validation, computed properties, YAML round-trips, and edge cases.
 
@@ -27,9 +28,9 @@ def _make_property(**overrides) -> NNLeaseProperty:
     """Return a valid NNLeaseProperty with sensible defaults."""
     defaults = dict(
         asset_id="NNL-001",
-        address="100 Main St, Anytown, TX 75001",
-        lat=32.78,
-        lon=-96.80,
+        address="Demo Lease Site",
+        lat=4.0,
+        lon=-2.0,
         state="TX",
         building_sqft=14000,
         year_built=2005,
@@ -227,7 +228,7 @@ class TestNNLeaseProperty:
     """Tests for the NNLeaseProperty dataclass."""
 
     def test_create_minimal_property(self):
-        prop = NNLeaseProperty(asset_id="P1", address="123 Test St")
+        prop = NNLeaseProperty(asset_id="P1", address="Demo Site A")
         assert prop.asset_id == "P1"
         assert prop.lat == 0.0
         assert prop.ownership == "fee_simple"
@@ -322,4 +323,4 @@ class TestNNLeaseProperty:
         prop = _make_property()
         r = repr(prop)
         assert "NNL-001" in r
-        assert "100 Main St" in r
+        assert "Demo Lease Site" in r

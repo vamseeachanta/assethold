@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """
 Unit tests for the alert engine.
 

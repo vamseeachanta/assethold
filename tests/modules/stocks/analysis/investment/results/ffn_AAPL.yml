@@ -18,16 +18,11 @@ dictitems:
     ticker: AAPL
   Analysis:
     basename: stocks
-    analysis_root_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment
     file_name: ffn_AAPL
     file_name_for_overwrite: ffn_AAPL
-    result_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\results
-    log_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\logs
     start_time: 2025-01-01 12:47:46.135158
     cfg_array_file_names: ~
     DefaultInputFile: ~
-    CustomInputFile: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\ffn_AAPL.yml
-    fe_folder: c:\Users\Sk Samdan\Desktop\assethold\tests\modules\stocks\analysis\investment\results
   stocks:
     data:
       status:

@@ -1,11 +1,11 @@
 # ============================================================================
-# Portfolio Returns Analyzer — EXAMPLE CONFIG  (all data below is hypothetical)
+# SYNTHETIC example for the portfolio returns analyzer
 # Fill this in for your own account(s); the tool reads it and emits a single,
 # offline, interactive HTML dashboard (+ PDF) assessing your returns.
 # ============================================================================
 
 portfolio:
-  owner: "Jane Investor"        # label only; appears on the dashboard
+  owner: "Demo portfolio"        # label only; appears on the dashboard
   as_of: "2026-05-31"           # the "current" date for the snapshot
   currency: USD
 
@@ -19,7 +19,7 @@ options:
   resolution: daily             # daily = price flows on their exact dates (recommended)
   risk_metrics: [max_drawdown, volatility]   # add 'sharpe' if you want it
   real_returns: true            # also show inflation-adjusted (CPI-U) returns
-  output: jane_portfolio_dashboard.html
+  output: demo_portfolio_dashboard.html
 
 # --- Accounts: give EITHER explicit values+flows (Mode A) OR raw files (Mode B) ---
 accounts:

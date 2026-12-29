@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Unit tests for InsiderAnalysis and OptionsAnalysis.
 
 Tests insider summary splitting and call option effective-value

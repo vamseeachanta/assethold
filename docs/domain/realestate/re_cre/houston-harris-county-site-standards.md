@@ -4,9 +4,9 @@ Reference figures that decide, on a Houston commercial site, **what can be built
 can be re-let**. Collected because both questions come up repeatedly and both are usually
 answered by guesswork.
 
-All figures are from published municipal sources, cited below. **Verify against the
-current ordinance before relying on any of them** — rates change, and the applicable
-authority depends on the site.
+The detention and parking tables cite municipal sources below. The worked parcel is
+invented and its prices are assumptions. **Check the current rules for the site**
+before relying on either table.
 
 ---
 
@@ -62,9 +62,9 @@ For comparison, Harris County's rate for outfall to its underground storm system
 
 ### Why this matters more than it looks
 
-- **Detention is priced per acre of *site*, not per acre of new work.** On a 1.5-acre
-  parcel, going from ~58% to ~89% impervious moves the requirement from ~1.25 to ~1.48
-  acre-feet — about **65,000 cubic feet** of storage.
+- **Detention volume scales with site area.** For a SYNTHETIC 2-acre
+  example at 60% cover, the table gives 2 × 0.81 = 1.62 acre-feet.
+  At 90% cover the example gives 2 × 0.95 = 1.90 acre-feet.
 - **A site built before 2021 is grandfathered at materially lower rates.** Touching it may
   forfeit that. The FAQ states new scope "must use the new established detention rates"
   but does not settle whether the **whole site** must be retrofitted or only the new area.
@@ -77,14 +77,13 @@ For comparison, Harris County's rate for outfall to its underground storm system
 
 ### Cost of relocating detention underground
 
-Chamber or oversized-pipe systems run roughly **$5–12 per cubic foot** of storage
-installed. So freeing a surface basin on a small site is typically a **$300k–800k**
-proposition before any building.
+At 90% cover, replacing all the surface storage on the synthetic 2-acre site requires
+1.90 × 43,560 = **82,764 cubic feet** underground. Assuming chambers or oversized
+pipes cost $5–12 per cubic foot installed, storage alone costs **$413,820–$993,168**.
 
-Test this against the land released before doing anything else. Land at $5–10/sq ft
-against 65,000 cu ft of replacement storage means **the detention cost is commonly several
-times the value of the ground it frees.** On small infill sites, developing a detention
-basin usually does not pay — the arithmetic, not the aesthetics, is what kills it.
+To compare that cost with the value of the land freed, multiply the usable square
+feet recovered by an assumed $5–10 per square foot. The storage volume alone
+doesn't tell us how much land the basin occupies.
 
 ---
 
@@ -157,3 +156,8 @@ demand of the new use should be checked *before* the building area.
 - Texas Alcoholic Beverage Code § 109.33 (municipal distance regulations)
 
 Compiled 2026-09-04.
+
+## Continual improvement
+
+Keep worked calculations separate from site records and check the applicable
+rate table whenever the underlying standard changes.

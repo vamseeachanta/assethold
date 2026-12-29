@@ -13,7 +13,7 @@ and the shortfall only appears when the site finishes below level.
 
 **2. The trailer is not the size everyone says it is.**  Haulage is counted in
 "loads" and a load is nominally 100 cft, but trailers vary and nobody measures
-one.  An 80 cft trailer turns a 589-load job into 737 and the difference shows
+one.  An 80 cft trailer turns a 400-load job into 500 and the difference shows
 up nowhere except a site that never reaches level.  ``loads`` takes the trailer
 capacity as an explicit argument for that reason, and ``trailer_capacity``
 computes it from the three dimensions someone can go and measure.
@@ -29,7 +29,7 @@ a load count.
 Everything is in feet and cubic feet, because that is what the trade quotes in
 on this subcontinent; ``cubic_metres`` converts for anyone who needs SI.
 
-Pure standard library.
+All worked examples are SYNTHETIC. Pure standard library.
 """
 
 from __future__ import annotations
@@ -48,8 +48,8 @@ DEFAULT_GRAVEL_LOOSE = 1.25
 
 def cubic_metres(cft: float) -> float:
     """
-    >>> round(cubic_metres(32592), 1)
-    922.9
+    >>> round(cubic_metres(40320), 1)
+    1141.7
     """
     return cft / CFT_PER_M3
 
@@ -70,10 +70,10 @@ def trailer_capacity(length_ft: float, width_ft: float, height_ft: float) -> flo
 def loads(volume_cft: float, trailer_cft: float = NOMINAL_TRAILER_CFT) -> float:
     """Trailer loads for a volume, at a stated trailer capacity.
 
-    >>> round(loads(32592), 1)
-    325.9
-    >>> round(loads(32592, trailer_cft=80), 1)
-    407.4
+    >>> round(loads(40320), 1)
+    403.2
+    >>> round(loads(40320, trailer_cft=80), 1)
+    504.0
     """
     if trailer_cft <= 0:
         raise ValueError("trailer capacity must be positive")
@@ -115,11 +115,11 @@ def fill(
 ) -> Quantity:
     """Earth to order to raise an area by a given depth.
 
-    >>> q = fill(7275, 4.0)
+    >>> q = fill(9000, 4.0)
     >>> round(q.cft)
-    32592
+    40320
     >>> round(q.loads())
-    326
+    403
     """
     return Quantity(
         label=f"Fill {depth_ft:g} ft",
@@ -204,9 +204,9 @@ def road_length_table(
     the frontage to the made road, find the row, and read off what to order.
 
     Examples:
-        >>> t = road_length_table(58.0, runs_ft=(0, 50))
+        >>> t = road_length_table(56.0, runs_ft=(0, 50))
         >>> [(r["run_ft"], round(r["earth_loads"]), round(r["gravel_loads"])) for r in t]
-        [(0, 91, 18), (50, 170, 33)]
+        [(0, 88, 17), (50, 167, 33)]
     """
     rows = []
     for run in runs_ft:

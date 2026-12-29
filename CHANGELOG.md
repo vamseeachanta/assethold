@@ -40,6 +40,7 @@ Changes merged since the repository was published on 25 Dec 2026 with code and a
 
 ### Fixed
 
+- Replaced measured land examples with synthetic geometry, stripped local paths from stock results and added leak checks for unmarked fixtures and inputs (#136).
 - portfolio: one Fidelity ledger preserves distinct fills, reinvestments, open lots and sweep cash, and combines account values for ticker weights and sector totals (part of #30).
 - Multifamily purchase analysis counts capital calls in returns and uses acquisition and renovation costs for loan-to-cost. Stress cases hold the purchase price fixed, including prices derived from entry NOI. Waterfall tier totals include interim and final distributions (#18, #32).
 - public_data: FRED fetch works again; annual tables keep complete years only (part of #43) (#66)
