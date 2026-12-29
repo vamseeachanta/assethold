@@ -240,7 +240,7 @@ def filter_option_chain(
         delta_limit = _limit(max_delta, "max_delta")
         if delta_limit is None:
             invalid.append("max_delta")
-    if invalid:
+    if invalid or days is None or floor is None or min_days is None:
         refused = calls_df.iloc[:0].copy()
         refused.attrs["reason"] = "not available: invalid " + ", ".join(invalid)
         return refused
