@@ -5,12 +5,13 @@ path); the embed path, with no input file, writes no report, as fundamentals.
 """
 
 import json
+from pathlib import Path
 
 import pandas as pd
 import yaml
 
 from assethold.modules.options.options import OptionsWorkflow
-from assethold.modules.workflow_io import input_file
+from assethold.modules.workflow_io import input_file, output_root
 
 # Synthetic call chain: strikes 510 and 520 clear premium >= 1.0 and delta <= 0.45.
 CHAIN = {
@@ -40,6 +41,16 @@ def _cfg(tmp_path, filters):
     }
 
 FILTERS = {"min_days_to_expiry": 20, "min_premium": 1.0, "max_delta": 0.45}
+
+
+def test_options_template_supplies_synthetic_shares(tmp_path):
+    template = Path("src/assethold/base_configs/modules/options/options.yml")
+    cfg = yaml.safe_load(template.read_text(encoding="utf-8"))
+    with output_root(str(tmp_path)):
+        OptionsWorkflow().router(cfg)
+    table = pd.read_csv(tmp_path / cfg["options"]["outputs"]["opportunities_csv"])
+    assert table["strike"].tolist() == [510, 520]
+    assert cfg["options"]["shares"] == 100
 
 
 def test_router_writes_report_with_an_input_file(tmp_path):

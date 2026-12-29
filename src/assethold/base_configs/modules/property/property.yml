@@ -12,6 +12,7 @@ Analysis:
   file_name: property-run
 
 property:
+  data_as_of: '2025-03-31'
   subject:
     address: Demo Site A
     lat: 1.0

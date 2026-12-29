@@ -7,13 +7,16 @@ verdict file is ``screening.json`` (declared as ``outputs.screening_json``).
 """
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
 from assethold.modules.property.property import PropertyWorkflow, screen
-from assethold.modules.workflow_io import input_file
+from assethold.modules.workflow_io import input_file, output_root
+from assethold.property.valuation import ValuationError
 
 EXAMPLE = Path("examples/workflows/property/input.yml")
 
@@ -44,6 +47,16 @@ def test_property_workflow_uses_the_invented_grid(path):
         abs(site["lat"] - 1) <= 0.003 and abs(site["lon"] + 2) <= 0.003
         for site in sites
     )
+
+
+def test_property_template_values_the_dated_snapshot(tmp_path):
+    template = Path("src/assethold/base_configs/modules/property/property.yml")
+    cfg = yaml.safe_load(template.read_text(encoding="utf-8"))
+    with output_root(str(tmp_path)):
+        PropertyWorkflow().router(cfg)
+    result = json.loads((tmp_path / cfg["property"]["outputs"]["summary_json"]).read_text())
+    assert result["confidence"] == "high"
+    assert result["as_of"] == "2025-03-31"
 
 
 def test_screen_has_no_verdict_without_a_threshold():
@@ -196,6 +209,83 @@ def test_historical_valuation_discloses_date_and_confidence_rules(tmp_path):
     valuation = json.loads((tmp_path / "out/valuation.json").read_text())
     assert valuation["as_of"] == "2025-03-31"
     assert "2025-03-31" in report and "180 days" in report and "20%" in report
+
+
+def test_market_data_rejects_invalid_scalars_before_conversion(tmp_path):
+    market = _cfg(tmp_path)["property"]["market_data"]
+    sale = market["comparable_sales"][0]
+    workflow = PropertyWorkflow()
+    for bad in (
+        True, np.bool_(True), np.ma.masked, float("nan"), float("inf"), None,
+        timedelta(days=1), np.timedelta64(1, "D"), datetime(2025, 3, 1),
+        np.datetime64("2025-03-01"), 1 + 0j, np.complex128(1), "bad",
+    ):
+        for key in ("sale_price", "distance_m", "building_sqft", "lat", "lon", "sale_date"):
+            row = {**sale, key: bad}
+            with pytest.raises((ValueError, ValuationError), match=key):
+                workflow._market_data({"comparable_sales": [row]})
+        for key in ("median_comp_price", "median_price_per_sqft", "assessed_value"):
+            with pytest.raises((ValueError, ValuationError), match=key):
+                workflow._market_data({**market, key: bad})
+
+
+def test_invalid_sale_or_infinite_area_is_unavailable(tmp_path):
+    cfg = _cfg(tmp_path)
+    sales = cfg["property"]["market_data"]["comparable_sales"]
+    for invalid in (None, dict(sales[0], building_sqft=float("inf"))):
+        sales[0] = invalid
+        PropertyWorkflow().router(cfg)
+        summary = json.loads((tmp_path / "out/screening.json").read_text())
+        assert summary["screening_status"] == "NOT_AVAILABLE"
+
+
+def test_confidence_reports_apply_the_screen_to_every_sale(tmp_path):
+    cfg = _cfg(tmp_path)
+    sales = cfg["property"]["market_data"]["comparable_sales"]
+    for sale in sales:
+        sale.update(sale_price=310000, sale_date="2025-03-01", distance_m=300)
+    PropertyWorkflow().router(cfg)
+    output = tmp_path / "out"
+    assert json.loads((output / "valuation.json").read_text())["confidence"] == "high"
+
+    # The fourth sale is 300 days old. All four have the same price and distance.
+    sales.append(dict(sales[0], sale_date="2024-06-04"))
+    source = tmp_path / "input.yml"
+    source.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    with input_file(str(source)):
+        PropertyWorkflow().router(cfg)
+    assert json.loads((output / "valuation.json").read_text())["confidence"] == "medium"
+    for path in (output / "valuation.md", output / "report.html"):
+        report = path.read_text(encoding="utf-8")
+        assert "screening assumptions" in report.lower()
+        assert "at least three sales, all within 180 days and 1,000 m" in report
+        assert "price range across all sales" in report and "20%" in report
+
+
+def test_confidence_includes_the_exact_spread_in_cents(tmp_path):
+    cfg = _cfg(tmp_path)
+    sales = cfg["property"]["market_data"]["comparable_sales"]
+    # 110220.22 - 90180.18 = 20040.04 = 100200.20 / 5.
+    for sale, price in zip(sales, (90180.18, 100200.20, 110220.22)):
+        sale["sale_price"] = price
+    PropertyWorkflow().router(cfg)
+    output = tmp_path / "out/valuation.json"
+    result = json.loads(output.read_text())
+    assert result["confidence"] == "high"
+    # 100200.20 × 1.093 = 109518.8186, then apply ±5% before rounding.
+    assert result["estimated_value_low"] == 104042.88
+    assert result["estimated_value_high"] == 114994.76
+
+    sales[2]["sale_price"] = 110220.23
+    PropertyWorkflow().router(cfg)
+    assert json.loads(output.read_text())["confidence"] == "medium"
+
+    # A limit of 20040.038 is below the 20040.04 spread even though both
+    # round to the same number of cents.
+    sales[2]["sale_price"] = 110220.22
+    sales[1]["sale_price"] = 100200.19
+    PropertyWorkflow().router(cfg)
+    assert json.loads(output.read_text())["confidence"] == "medium"
 
 
 def test_one_dollar_sales_without_a_supplied_median(tmp_path):

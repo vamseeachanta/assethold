@@ -20,6 +20,7 @@ from assethold.property.property_model import Property, PropertyType, ZoningClas
 from assethold.property.spatial_factors import FloodZone, SpatialFactors, TrafficLevel
 from assethold.property.valuation import CONFIDENCE_RULES, ValuationEngine, ValuationError, ValuationResult
 from assethold.property.valuation_report import ValuationReport
+from assethold.returns import amount
 
 
 def screen(estimated_value_mid: float | None, screening: dict | None = None) -> tuple[str, dict]:
@@ -150,32 +151,61 @@ class PropertyWorkflow:
         )
 
     def _market_data(self, data: dict) -> MarketDataResult:
-        if not data.get("comparable_sales"):
+        """Read a nonempty list of sale mappings with a location and ISO date.
+
+        Require a positive price, positive whole square feet and nonnegative
+        distance. All numbers, including optional assessment and medians,
+        must be finite real scalars. The county flag is optional and boolean.
+        """
+        if not isinstance(data, dict):
+            raise ValuationError("not available: invalid market_data")
+        sales = data.get("comparable_sales")
+        if not isinstance(sales, list) or not sales:
             raise ValuationError("not available: missing comparable_sales")
-        for sale in data["comparable_sales"]:
-            for key in ("sale_date", "sale_price", "distance_m", "building_sqft"):
-                if sale.get(key) is None:
-                    raise ValuationError(f"not available: missing {key}")
-            if int(sale["building_sqft"]) <= 0:
-                raise ValuationError("not available: invalid building_sqft")
-        comps = [
-            ComparableSale(
-                address=str(comp["address"]),
-                lat=float(comp["lat"]),
-                lon=float(comp["lon"]),
-                sale_price=float(comp["sale_price"]),
-                sale_date=str(comp["sale_date"]),
-                building_sqft=int(comp["building_sqft"]),
-                distance_m=float(comp["distance_m"]),
+        comps = []
+        for sale in sales:
+            if not isinstance(sale, dict):
+                raise ValuationError("not available: invalid comparable_sales entry")
+            address = sale.get("address")
+            if not isinstance(address, str) or not address.strip():
+                raise ValuationError("not available: invalid sale address")
+            location = Property(
+                address=address, lat=amount(sale.get("lat"), "lat"),
+                lon=amount(sale.get("lon"), "lon"),
             )
-            for comp in data["comparable_sales"]
-        ]
+            stamp = sale.get("sale_date")
+            if isinstance(stamp, str):
+                try:
+                    stamp = date.fromisoformat(stamp)
+                except ValueError as exc:
+                    raise ValuationError("not available: invalid sale_date") from exc
+            if type(stamp) is not date:
+                raise ValuationError("not available: invalid sale_date")
+            area = amount(sale.get("building_sqft"), "building_sqft")
+            if area <= 0 or not area.is_integer():
+                raise ValuationError("not available: invalid building_sqft")
+            distance = amount(sale.get("distance_m"), "distance_m")
+            if distance < 0:
+                raise ValuationError("not available: invalid distance_m")
+            comps.append(ComparableSale(
+                address=location.address, lat=location.lat, lon=location.lon,
+                sale_price=amount(sale.get("sale_price"), "sale_price"),
+                sale_date=stamp.isoformat(),
+                building_sqft=int(area),
+                distance_m=distance,
+            ))
+        county_supported = data.get("county_supported", False)
+        if not isinstance(county_supported, bool):
+            raise ValuationError("not available: invalid county_supported")
         price, rate = sale_medians(comps, data)
         return MarketDataResult(
-            assessed_value=data.get("assessed_value"),
+            assessed_value=(
+                amount(data["assessed_value"], "assessed_value")
+                if "assessed_value" in data else None
+            ),
             comparable_sales=comps,
             median_comp_price=price,
             median_price_per_sqft=rate,
             data_source="comparable_sales",
-            county_supported=bool(data.get("county_supported")),
+            county_supported=county_supported,
         )

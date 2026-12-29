@@ -15,7 +15,7 @@ from typing import List
 
 from assethold.property.property_model import Property
 from assethold.property.spatial_factors import SpatialFactors
-from assethold.property.market_data import ComparableSale, MarketDataResult
+from assethold.property.market_data import MarketDataResult
 from assethold.property.valuation import CONFIDENCE_RULES, ValuationResult
 
 
@@ -157,13 +157,14 @@ class ValuationReport:
         return "\n".join(lines)
 
     def _comparable_sales_section(self) -> str:
+        """Describe the completed valuation's sales or its assessment fallback."""
         comps = self._market.comparable_sales
         lines = ["## Comparable Sales", ""]
 
         if not comps:
             lines.append(
                 "_No comparable sales available. "
-                "See Data Sources section for limitations._"
+                "The base value is the county tax assessment._"
             )
             return "\n".join(lines)
 

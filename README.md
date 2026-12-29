@@ -58,6 +58,14 @@ uv run python -m assethold examples/workflows/portfolio/input.yml
 
 The full list, with outputs, is in [docs/registry/workflows.yaml](docs/registry/workflows.yaml).
 
+The property workflow requires comparable sales. Set `property.data_as_of` for a historical snapshot. Without `property.screening.min_value`, the workflow reports the estimate with `NO_VERDICT`. The Python valuation engine can also use a county tax assessment as a low-confidence base when no sales are available.
+
+The property screen uses these assumptions. High confidence requires at least three sales, all within 180 days and 1,000 m. The price range across all sales must be at most 20% of their median. Any future sale or sale older than 365 days makes the estimate unavailable.
+
+Omit optional inputs when unknown. In Python, omit `as_of` to use today's date and omit `supplied` in `sale_medians` to derive both medians. Explicit `None` for either argument raises an error.
+
+For covered calls, supply a positive `options.shares` balance and set the premium floor per share with `options.filters.min_premium_per_share`. The screen does not verify contract size.
+
 ## Daily portfolio strategy
 
 This report scores each position in a Fidelity account and writes Markdown and interactive HTML to `reports/daily-strategy/`.
