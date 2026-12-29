@@ -41,7 +41,7 @@ def _score_prices(prices: pd.DataFrame, engine: SignalEngine) -> pd.DataFrame:
             pct_low, pct_high = range_percentages(row.close, row.low, row.high)
             snap = MarketSnapshot(
                 ticker=ticker,
-                price_date=day,
+                price_as_of=day,
                 current_price=row.close,
                 week52_low=row.low,
                 week52_high=row.high,

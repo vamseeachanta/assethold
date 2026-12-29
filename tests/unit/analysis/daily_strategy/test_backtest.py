@@ -23,7 +23,7 @@ def test_forward_horizons_and_halves(monkeypatch):
     original = SignalEngine.score
 
     def observe(self, position, snapshot, **kwargs):
-        calls.append((snapshot.price_date, snapshot.week52_high))
+        calls.append((snapshot.price_as_of, snapshot.week52_high))
         return original(self, position, snapshot, **kwargs)
 
     monkeypatch.setattr(SignalEngine, "score", observe)

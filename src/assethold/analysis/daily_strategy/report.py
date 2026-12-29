@@ -10,7 +10,6 @@ Produces a Markdown report with two sections:
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -19,7 +18,7 @@ import pandas as pd
 
 from assethold.analysis.daily_strategy.history import SignalChange
 from assethold.analysis.daily_strategy.signals import (
-    DISCLOSURE, METHOD, SIGNAL_ORDER, PositionSignal, portfolio_total,
+    DISCLOSURE, METHOD, SIGNAL_ORDER, PositionSignal, account_signals, portfolio_total,
 )
 from assethold.portfolio.sector_tracker import SectorBreakdown, RebalancingSuggestion
 
@@ -62,6 +61,7 @@ class DailyStrategyReport:
         sector_suggestions: Optional[list[RebalancingSuggestion]] = None,
         risk_metrics: Optional[dict] = None,
         fundamentals_df: Optional[pd.DataFrame] = None,
+        cash: float = 0.0,
     ) -> str:
         """
         Render the full report as a Markdown string.
@@ -86,7 +86,7 @@ class DailyStrategyReport:
         date_str = date.strftime("%Y-%m-%d")
         tradeable = [s for s in signals if s.position.tradeable and s.score is not None]
 
-        total_value = portfolio_total(signals)
+        total_value = portfolio_total(signals, cash)
 
         lines: list[str] = []
         lines.append(f"# Daily Portfolio Strategy — {date_str}")
@@ -95,6 +95,8 @@ class DailyStrategyReport:
         lines.extend(f"- {unavailable_note(s)}" for s in signals if s.score is None)
         lines.append("")
         lines.append(f"**Combined portfolio value:** {format_total(total_value)}  ")
+        if cash:
+            lines.append(f"**Cash:** ${cash:,.2f}  ")
         lines.append(f"**Positions analysed:** {len(tradeable)}  ")
         lines.append(f"**Generated:** {date.strftime('%Y-%m-%d %H:%M')}")
         lines.append("")
@@ -117,9 +119,7 @@ class DailyStrategyReport:
             lines.append("")
 
         # -- Per-account sections -------------------------------------------
-        by_account: dict[str, list[PositionSignal]] = defaultdict(list)
-        for sig in signals:
-            by_account[sig.position.account].append(sig)
+        by_account = account_signals(signals)
 
         lines.append("## Per-Account View")
         lines.append("")
@@ -196,6 +196,7 @@ class DailyStrategyReport:
         sector_suggestions: Optional[list[RebalancingSuggestion]] = None,
         risk_metrics: Optional[dict] = None,
         fundamentals_df: Optional[pd.DataFrame] = None,
+        cash: float = 0.0,
     ) -> Path:
         """
         Render and write the report to disk.
@@ -216,6 +217,7 @@ class DailyStrategyReport:
                 sector_suggestions=sector_suggestions,
                 risk_metrics=risk_metrics,
                 fundamentals_df=fundamentals_df,
+                cash=cash,
             )
         )
         return path
@@ -236,7 +238,7 @@ class DailyStrategyReport:
                 f"{sig.position.ticker:<8} {sig.signal:<24} {sig.score:+.3f} "
                 f"${price:>7.2f} {sig.snapshot.rsi_14:>5.1f} {weight}   {sig.weight_status}"
             )
-        print(f"Total {format_total(total_value)}")
+        print(f"Total: {format_total(total_value)}")
 
     def _account_table(self, signals: list[PositionSignal]) -> list[str]:
         rows = sorted(signals, key=lambda s: SIGNAL_ORDER.get(s.signal, 2))

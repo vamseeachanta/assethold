@@ -140,7 +140,7 @@ def test_missing_low_cannot_be_a_perfect_score(price_input):
 def test_dated_price_guard(price_input, age, reason):
     # Valid age is 0..4 inclusive. Day 5 is one day too old.
     pos, snap = price_input()
-    snap.price_date = date.today() - timedelta(days=age) if age is not None else None
+    snap.price_as_of = date.today() - timedelta(days=age) if age is not None else None
     sig = SignalEngine().score(pos, snap)
     assert sig.score is None and reason in sig.rationale[0]
 

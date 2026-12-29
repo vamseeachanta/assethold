@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
-from math import isclose, isfinite
+from math import fsum, isclose, isfinite
 from typing import Any
 
 from assethold.analysis.daily_strategy.fetcher import MarketSnapshot
@@ -49,22 +49,43 @@ class PositionSignal:
     score: float | None
     signal: str
     rationale: list[str] = field(default_factory=list)
+    accounts: tuple[Position, ...] = ()
     weight_status: str = "not available (no weight limits configured)"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.signal = neutral_label(self.signal)
 
 
-def price_issue(snapshot: MarketSnapshot | None, as_of: date) -> str | None:
-    return "missing price snapshot" if snapshot is None else snapshot.price_issue(as_of)
+def account_signals(signals: list[PositionSignal]) -> dict[str, list[PositionSignal]]:
+    """Show each account's own quantity with the single portfolio-wide score."""
+    grouped: dict[str, list[PositionSignal]] = defaultdict(list)
+    for signal in signals:
+        for pos in signal.accounts or (signal.position,):
+            grouped[pos.account].append(replace(signal, position=pos))
+    return grouped
 
 
-def portfolio_total(signals: list[PositionSignal]) -> float | None:
+def _combine(parts: list[Position]) -> Position:
+    if len(parts) == 1:
+        return parts[0]
+    shares = fsum(p.shares for p in parts)
+    basis = None
+    costs = [p.shares * p.avg_cost_basis for p in parts if p.avg_cost_basis is not None]
+    if shares and len(costs) == len(parts):
+        basis = fsum(costs) / shares
+    return Position("Combined", "", parts[0].ticker, shares, True, basis)
+
+
+def portfolio_total(signals: list[PositionSignal], cash: float = 0.0) -> float | None:
     """A partial sum cannot serve as a denominator."""
     held = [s for s in signals if s.position.tradeable and s.position.shares > 0]
-    if not held or any(s.snapshot is None for s in held):
-        return None
-    return sum(s.position.shares * s.snapshot.current_price for s in held)
+    values = [cash]
+    for sig in held:
+        if sig.snapshot is None:
+            return None
+        values.append(sig.position.shares * sig.snapshot.current_price)
+    total = fsum(values)
+    return total if total > 0 else None
 
 
 def _indicator_issue(snap: MarketSnapshot) -> str | None:
@@ -132,27 +153,26 @@ class SignalEngine:
         portfolio_value: float | None = None,
         *,
         as_of: date | None = None,
-        combined_shares: float | None = None,
     ) -> PositionSignal:
-        reason = price_issue(snapshot, as_of or date.today())
+        reason = snapshot.price_issue(as_of or date.today()) if snapshot else None
         if not position.tradeable:
             reason = "Non-tradeable position"
-        if reason:
+        if snapshot is None or reason:
+            reason = reason or "missing price snapshot"
             return PositionSignal(
-                position, None, None, UNAVAILABLE, [reason], f"not available ({reason})"
+                position, None, None, UNAVAILABLE, [reason], weight_status=f"not available ({reason})"
             )
 
-        assert snapshot is not None  # price_issue checked this above
         snap = snapshot
         weight = _weight_status(
-            position.shares if combined_shares is None else combined_shares,
+            position.shares,
             snap.current_price,
             portfolio_value,
             self._targets.get(position.ticker.upper()) or {},
         )
         reason = _indicator_issue(snap)
         if reason:
-            return PositionSignal(position, snap, None, UNAVAILABLE, [reason], weight)
+            return PositionSignal(position, snap, None, UNAVAILABLE, [reason], weight_status=weight)
 
         rsi = self._rsi_signal(snap.rsi_14)
         location = round(1 - 2 * (snap.pct_from_52w_low / 100), 3)
@@ -168,7 +188,7 @@ class SignalEngine:
             f"Price relative to 200-day SMA {-gap200:+.1%}",
         ]
         return PositionSignal(
-            position, snap, round(score, 3), _score_to_signal(score), notes, weight
+            position, snap, round(score, 3), _score_to_signal(score), notes, weight_status=weight
         )
 
     def score_batch(
@@ -177,23 +197,29 @@ class SignalEngine:
         snapshots: dict[str, MarketSnapshot | None],
         portfolio_value: float | None = None,
     ) -> list[PositionSignal]:
+        """Score each ticker once while keeping the account quantities for reports."""
         today = date.today()
-        shares = defaultdict(float)
+        groups: dict[str, list[Position]] = defaultdict(list)
+        results = []
         for pos in positions:
-            if pos.tradeable and pos.shares > 0:
-                shares[pos.ticker] += pos.shares
-                if price_issue(snapshots.get(pos.ticker), today):
-                    portfolio_value = None
-        return [
-            self.score(
-                pos,
-                snapshots.get(pos.ticker),
-                portfolio_value,
-                as_of=today,
-                combined_shares=shares[pos.ticker],
-            )
-            for pos in positions
-        ]
+            if not pos.tradeable:
+                results.append(self.score(pos, None, as_of=today))
+                continue
+            groups[pos.ticker].append(pos)
+            if pos.shares and snapshots.get(pos.ticker) is None:
+                portfolio_value = None
+
+        for ticker, parts in groups.items():
+            combined = _combine(parts)
+            snap = snapshots.get(ticker)
+            if combined.shares and snap is not None:
+                issue = snap.price_issue(today)
+                if issue:
+                    raise ValueError(f"not available: {ticker} {issue}")
+            signal = self.score(combined, snap, portfolio_value, as_of=today)
+            signal.accounts = tuple(parts)
+            results.append(signal)
+        return results
 
     def _rsi_signal(self, rsi: float) -> float:
         if rsi <= self._rsi_oversold:

@@ -24,12 +24,13 @@ try:
 except ImportError:
     yf = None  # type: ignore[assignment]
 
+from assethold.portfolio.ledger import MAX_AGE_DAYS
 from assethold.signals.data_sources import StockDataSource
 from assethold.signals.indicators import calculate_rsi, calculate_sma
 from assethold.analysis.daily_strategy.insider import InsiderFetcher, InsiderTrend
 
 
-MAX_PRICE_AGE = timedelta(days=4)
+MAX_PRICE_AGE = timedelta(days=MAX_AGE_DAYS)
 
 
 def price_indicators(frame: pd.DataFrame) -> pd.DataFrame:
@@ -68,17 +69,17 @@ class MarketSnapshot:
     market_cap: Optional[float] = None
     beta: Optional[float] = None
     analyst_rating: Optional[str] = None
-    price_date: Optional[date] = None
+    price_as_of: Optional[date] = None
 
     def price_issue(self, as_of: date) -> Optional[str]:
         if self.current_price is None or not isfinite(self.current_price) or self.current_price <= 0:
             return "missing or invalid price"
-        if pd.isna(self.price_date):
+        if self.price_as_of is None or pd.isna(self.price_as_of):
             return "missing price date"
-        if self.price_date > as_of:
+        if self.price_as_of > as_of:
             return "future price"
-        if as_of - self.price_date > MAX_PRICE_AGE:
-            return f"stale price from {self.price_date}"
+        if as_of - self.price_as_of > MAX_PRICE_AGE:
+            return f"stale price from {self.price_as_of}"
         return None
 
 
@@ -174,7 +175,7 @@ class MarketDataFetcher:
         return MarketSnapshot(
             ticker=ticker,
             current_price=current_price,
-            price_date=pd.Timestamp(price_df["date"].iloc[-1]).date(),
+            price_as_of=pd.Timestamp(price_df["date"].iloc[-1]).date(),
             week52_high=week52_high,
             week52_low=week52_low,
             pct_from_52w_low=pct_from_low,

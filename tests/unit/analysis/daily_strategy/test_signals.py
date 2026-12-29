@@ -52,6 +52,7 @@ def _snapshot(
     return MarketSnapshot(
         ticker=ticker,
         current_price=current_price,
+        price_as_of=date.today(),
         week52_high=week52_high,
         week52_low=week52_low,
         pct_from_52w_low=pct_from_52w_low,
@@ -61,7 +62,6 @@ def _snapshot(
         sma_200=sma_200,
         pe_ratio=pe_ratio,
         price_to_book=price_to_book,
-        price_date=date.today(),
     )
 
 
