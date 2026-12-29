@@ -70,6 +70,24 @@ def test_first_fetch_covers_weekends_and_holidays(tmp_path, monkeypatch):
     assert SignalEngine().score(pos, snap).score is not None
 
 
+def test_missing_snapshot_cannot_reuse_a_score(price_input, capsys, tmp_path):
+    pos, snap = price_input()
+    sig = SignalEngine().score(pos, snap)
+    sig.snapshot = None
+    reporter = DailyStrategyReport()
+    reporter.print_summary([sig], 598)
+    for text in (
+        capsys.readouterr().out,
+        reporter.render([sig]),
+        DailyStrategyHtmlReport().generate([sig]),
+        DailyStrategyHtmlReport().generate([sig], comparison_mode=True),
+    ):
+        assert "missing price snapshot" in text and sig.signal not in text
+    store = HistoryStore(tmp_path)
+    store.record([sig], date(2020, 1, 1))
+    assert not store.previous()
+
+
 @pytest.mark.parametrize(
     "options,reason",
     [
@@ -115,6 +133,20 @@ def test_incomplete_portfolio(price_input):
         DailyStrategyHtmlReport().generate(signals),
     ):
         assert "100.0%" not in text and "missing price" in text
+
+
+def test_missing_watchlist_quote_keeps_cash_total(capsys):
+    # The unpriced comparison has zero shares. Only cash contributes to the total.
+    watch = Position("Watchlist", "", "SYN", 0, True, None)
+    signals = SignalEngine().score_batch([watch], {"SYN": None}, 20)
+    reporter = DailyStrategyReport()
+    reporter.print_summary(signals, 20)
+    for text in (
+        capsys.readouterr().out,
+        reporter.render(signals, cash=20),
+        DailyStrategyHtmlReport().generate(signals, cash=20, comparison_mode=True),
+    ):
+        assert "$20.00" in text and "missing price snapshot" in text
 
 
 def test_reject_past_date_before_loading(monkeypatch, capsys):

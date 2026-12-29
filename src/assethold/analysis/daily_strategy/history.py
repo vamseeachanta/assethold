@@ -155,10 +155,11 @@ class HistoryStore:
     def _combine(signals: list[PositionSignal], today: date) -> list[SignalRecord]:
         """De-duplicate by ticker (same ticker in multiple accounts → one record)."""
         seen: dict[str, SignalRecord] = {}
-        tradeable = [s for s in signals if s.position.tradeable and s.score is not None]
         # Sort so the stronger signal wins when de-duplicating
-        sorted_sigs = sorted(tradeable, key=lambda s: SIGNAL_ORDER.get(neutral_label(s.signal), 2))
+        sorted_sigs = sorted(signals, key=lambda s: SIGNAL_ORDER.get(neutral_label(s.signal), 2))
         for sig in sorted_sigs:
+            if not sig.position.tradeable or sig.snapshot is None or sig.score is None:
+                continue
             t = sig.position.ticker
             if t not in seen:
                 seen[t] = SignalRecord(

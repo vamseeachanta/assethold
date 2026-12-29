@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date
 from math import fsum, isclose, isfinite
-from typing import Any
+from typing import Any, NamedTuple
 
 from assethold.analysis.daily_strategy.fetcher import MarketSnapshot
 from assethold.analysis.daily_strategy.loader import Position
@@ -88,7 +88,15 @@ def portfolio_total(signals: list[PositionSignal], cash: float = 0.0) -> float |
     return total if total > 0 else None
 
 
-def _indicator_issue(snap: MarketSnapshot) -> str | None:
+class PriceInputs(NamedTuple):
+    rsi: float
+    range_pct: float
+    sma_50: float
+    sma_200: float
+
+
+def price_inputs(snap: MarketSnapshot) -> PriceInputs | str:
+    """Return all four score inputs together or the reason a score is unavailable."""
     low, high = snap.week52_low, snap.week52_high
     if (
         low is None
@@ -100,12 +108,13 @@ def _indicator_issue(snap: MarketSnapshot) -> str | None:
         or not 0 <= snap.pct_from_52w_low <= 100
     ):
         return "missing or invalid 52-week low or high"
-    for window, value in ((200, snap.sma_200), (50, snap.sma_50)):
-        if value is None or not isfinite(value) or value <= 0:
-            return f"insufficient history for {window}-day average"
+    if snap.sma_200 is None or not isfinite(snap.sma_200) or snap.sma_200 <= 0:
+        return "insufficient history for 200-day average"
+    if snap.sma_50 is None or not isfinite(snap.sma_50) or snap.sma_50 <= 0:
+        return "insufficient history for 50-day average"
     if snap.rsi_14 is None or not 0 <= snap.rsi_14 <= 100:
         return "missing or invalid RSI"
-    return None
+    return PriceInputs(snap.rsi_14, snap.pct_from_52w_low, snap.sma_50, snap.sma_200)
 
 
 def _weight_status(
@@ -170,20 +179,20 @@ class SignalEngine:
             portfolio_value,
             self._targets.get(position.ticker.upper()) or {},
         )
-        reason = _indicator_issue(snap)
-        if reason:
-            return PositionSignal(position, snap, None, UNAVAILABLE, [reason], weight_status=weight)
+        inputs = price_inputs(snap)
+        if isinstance(inputs, str):
+            return PositionSignal(position, snap, None, UNAVAILABLE, [inputs], weight_status=weight)
 
-        rsi = self._rsi_signal(snap.rsi_14)
-        location = round(1 - 2 * (snap.pct_from_52w_low / 100), 3)
-        gap50 = (snap.sma_50 - snap.current_price) / snap.sma_50
-        gap200 = (snap.sma_200 - snap.current_price) / snap.sma_200
+        rsi = self._rsi_signal(inputs.rsi)
+        location = round(1 - 2 * (inputs.range_pct / 100), 3)
+        gap50 = (inputs.sma_50 - snap.current_price) / inputs.sma_50
+        gap200 = (inputs.sma_200 - snap.current_price) / inputs.sma_200
         short = max(-0.5, min(0.5, 5 * gap50))
         long = max(-0.5, min(0.75, 5 * gap200))
         score = (25 * rsi + 20 * location + 20 * short + 15 * long) / 80
         notes = [
-            f"RSI {snap.rsi_14:.1f}",
-            f"Price at {snap.pct_from_52w_low:.1f}% of the 52-week range",
+            f"RSI {inputs.rsi:.1f}",
+            f"Price at {inputs.range_pct:.1f}% of the 52-week range",
             f"Price relative to 50-day SMA {-gap50:+.1%}",
             f"Price relative to 200-day SMA {-gap200:+.1%}",
         ]

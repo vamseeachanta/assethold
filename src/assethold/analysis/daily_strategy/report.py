@@ -12,15 +12,59 @@ from __future__ import annotations
 import math
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import pandas as pd
 
+from assethold.analysis.daily_strategy.fetcher import MarketSnapshot
 from assethold.analysis.daily_strategy.history import SignalChange
+from assethold.analysis.daily_strategy.loader import Position
 from assethold.analysis.daily_strategy.signals import (
-    DISCLOSURE, METHOD, SIGNAL_ORDER, PositionSignal, account_signals, portfolio_total,
+    DISCLOSURE, METHOD, SIGNAL_ORDER, UNAVAILABLE, PositionSignal, PriceInputs,
+    account_signals, portfolio_total, price_inputs,
 )
 from assethold.portfolio.sector_tracker import SectorBreakdown, RebalancingSuggestion
+
+
+class ScoredRow(NamedTuple):
+    """A report row with the quote and all inputs needed to display a score."""
+
+    position: Position
+    snapshot: MarketSnapshot
+    inputs: PriceInputs
+    score: float
+    signal: str
+    rationale: list[str]
+    weight_status: str
+
+
+def report_rows(signals: list[PositionSignal]) -> tuple[list[ScoredRow], list[str]]:
+    """Separate complete price rows from explanations shared by all three reports."""
+    rows = []
+    unavailable = []
+    for sig in signals:
+        snap = sig.snapshot
+        weight = sig.weight_status
+        if sig.score is None or not sig.position.tradeable:
+            reason = ", ".join(sig.rationale) or "missing score"
+        elif snap is None:
+            reason = "missing price snapshot"
+            weight = UNAVAILABLE
+        else:
+            inputs = price_inputs(snap)
+            if isinstance(inputs, PriceInputs):
+                rows.append(
+                    ScoredRow(
+                        sig.position, snap, inputs, sig.score, sig.signal, sig.rationale, weight
+                    )
+                )
+                continue
+            reason = inputs
+        unavailable.append(
+            f"{sig.position.ticker} — not available ({reason}). Weight rule — {weight}"
+        )
+    return rows, unavailable
+
 
 def format_total(value: float | None) -> str:
     return f"${value:,.2f}" if value else "not available (missing prices or holdings)"
@@ -28,13 +72,6 @@ def format_total(value: float | None) -> str:
 
 def format_weight(value: float, total: float | None) -> str:
     return f"{value / total:.1%}" if total else "not available (missing portfolio value)"
-
-
-def unavailable_note(sig: PositionSignal) -> str:
-    return (
-        f"{sig.position.ticker} — not available ({', '.join(sig.rationale)}). "
-        f"Weight rule — {sig.weight_status}"
-    )
 
 
 class DailyStrategyReport:
@@ -84,15 +121,14 @@ class DailyStrategyReport:
         """
         date = report_date or datetime.today()
         date_str = date.strftime("%Y-%m-%d")
-        tradeable = [s for s in signals if s.position.tradeable and s.score is not None]
-
+        tradeable, unavailable = report_rows(signals)
         total_value = portfolio_total(signals, cash)
 
         lines: list[str] = []
         lines.append(f"# Daily Portfolio Strategy — {date_str}")
         lines.append("")
         lines.append(DISCLOSURE)
-        lines.extend(f"- {unavailable_note(s)}" for s in signals if s.score is None)
+        lines.extend(f"- {note}" for note in unavailable)
         lines.append("")
         lines.append(f"**Combined portfolio value:** {format_total(total_value)}  ")
         if cash:
@@ -110,7 +146,7 @@ class DailyStrategyReport:
             if changes:
                 for change in changes:
                     lines.append(f"- {change.format()}")
-            elif any(s.position.tradeable and s.score is None for s in signals):
+            elif unavailable:
                 lines.append("Changes not available for positions with missing scores.")
             else:
                 lines.append("*No signal changes since last run.*")
@@ -224,20 +260,23 @@ class DailyStrategyReport:
 
     def print_summary(self, signals: list[PositionSignal], total_value: float | None) -> None:
         """Print scored and unavailable rows, including separate limits."""
-        if portfolio_total(signals) is None:
+        if any(
+            s.position.tradeable and s.position.shares > 0 and s.snapshot is None
+            for s in signals
+        ):
             total_value = None
+        rows, unavailable = report_rows(signals)
         print(DISCLOSURE)
         print("Ticker   Recent price level       Score   Price   RSI   Weight   Weight rule")
-        for sig in sorted(signals, key=lambda s: SIGNAL_ORDER.get(s.signal, 5)):
-            if sig.score is None:
-                print(unavailable_note(sig))
-                continue
+        for sig in sorted(rows, key=lambda s: SIGNAL_ORDER.get(s.signal, 5)):
             price = sig.snapshot.current_price
             weight = format_weight(sig.position.shares * price, total_value)
             print(
                 f"{sig.position.ticker:<8} {sig.signal:<24} {sig.score:+.3f} "
-                f"${price:>7.2f} {sig.snapshot.rsi_14:>5.1f} {weight}   {sig.weight_status}"
+                f"${price:>7.2f} {sig.inputs.rsi:>5.1f} {weight}   {sig.weight_status}"
             )
+        for note in unavailable:
+            print(note)
         print(f"Total: {format_total(total_value)}")
 
     def _account_table(self, signals: list[PositionSignal]) -> list[str]:
@@ -252,37 +291,32 @@ class DailyStrategyReport:
                 price = f"${sig.snapshot.current_price:,.2f}"
                 value = f"${pos.shares * sig.snapshot.current_price:,.2f}"
             else:
-                price = value = f"not available ({', '.join(sig.rationale)})"
+                price = value = UNAVAILABLE
             lines.append(
                 f"| {pos.ticker} | {pos.shares:.3f} | {price} | {value} "
-                f"| {sig.signal} |"
+                f"| {sig.signal if sig.snapshot is not None else UNAVAILABLE} |"
             )
         return lines
 
     def _combined_table(
-        self, tradeable: list[PositionSignal], total_value: float | None
+        self, tradeable: list[ScoredRow], total_value: float | None
     ) -> list[str]:
         # Merge by ticker: sum shares across accounts
-        by_ticker: dict[str, dict] = {}
+        by_ticker: dict[str, tuple[ScoredRow, float]] = {}
         for sig in tradeable:
             t = sig.position.ticker
-            if t not in by_ticker:
-                by_ticker[t] = {"shares": 0.0, "sig": sig}
-            by_ticker[t]["shares"] += sig.position.shares
+            first, shares = by_ticker.get(t, (sig, 0.0))
+            by_ticker[t] = first, shares + sig.position.shares
 
-        sorted_tickers = sorted(
-            by_ticker.items(),
-            key=lambda kv: SIGNAL_ORDER.get(kv[1]["sig"].signal, 2),
-        )
+        sorted_tickers = sorted(by_ticker.values(), key=lambda row: SIGNAL_ORDER.get(row[0].signal, 2))
 
         lines = [
             "| Ticker | Total Shares | Price | Market Value | Weight | Score | Price label | Weight rule | Insider |",
             "|--------|-------------:|------:|-------------:|-------:|------:|--------|---------|---------|",
         ]
-        for ticker, data in sorted_tickers:
-            sig = data["sig"]
+        for sig, shares in sorted_tickers:
+            ticker = sig.position.ticker
             snap = sig.snapshot
-            shares = data["shares"]
             price = snap.current_price
             value = shares * price
             weight = format_weight(value, total_value)
@@ -298,7 +332,7 @@ class DailyStrategyReport:
             )
         return lines
 
-    def _signal_detail(self, sig: PositionSignal, total_value: float | None) -> list[str]:
+    def _signal_detail(self, sig: ScoredRow, total_value: float | None) -> list[str]:
         snap = sig.snapshot
         pos = sig.position
         value = pos.shares * snap.current_price
@@ -309,14 +343,14 @@ class DailyStrategyReport:
             "",
             f"**Score:** {sig.score:+.3f} | "
             f"**Price:** ${snap.current_price:,.2f} | "
-            f"**Account share of portfolio:** {weight} | Weight rule — {sig.weight_status}",
+            f"**Portfolio weight:** {weight} | Weight rule — {sig.weight_status}",
             "",
             f"52-week: low ${snap.week52_low:,.2f} / high ${snap.week52_high:,.2f} "
-            f"(currently {snap.pct_from_52w_low:.0f}% of range)",
+            f"(currently {sig.inputs.range_pct:.0f}% of range)",
         ]
         lines.append(
-            f"RSI-14: {snap.rsi_14:.1f} | SMA-50: ${snap.sma_50:,.2f} | "
-            f"SMA-200: ${snap.sma_200:,.2f}"
+            f"RSI-14: {sig.inputs.rsi:.1f} | SMA-50: ${sig.inputs.sma_50:,.2f} | "
+            f"SMA-200: ${sig.inputs.sma_200:,.2f}"
         )
 
         lines.append("")
