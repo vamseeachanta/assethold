@@ -1,6 +1,6 @@
 # assethold
 
-assethold analyses long-term holdings in US equities and real estate. It gives a daily Build, Hold or Trim signal for each position, screens fundamentals, measures portfolio return and risk, and values property.
+assethold analyses long-term holdings in US equities and real estate. It describes recent prices and checks position weights, screens fundamentals, measures portfolio return and risk, and values property.
 
 ## Objective
 
@@ -65,7 +65,7 @@ This report scores each position in a Fidelity account and writes Markdown and i
 ```bash
 uv run python -m assethold.analysis.daily_strategy                           # write both reports
 uv run python -m assethold.analysis.daily_strategy --no-write                # terminal summary only
-uv run python -m assethold.analysis.daily_strategy --compare AAPL,MSFT,NVDA  # add other tickers
+uv run python -m assethold.analysis.daily_strategy --compare SYN1,SYN2       # synthetic symbols
 uv run python -m assethold.analysis.daily_strategy --config FILE             # use your own settings
 ```
 
@@ -78,28 +78,23 @@ Settings are read from the first of these that exists:
 
 Keep your own targets and brokerage exports in private storage, never in this repository (see "No personal data in this repository" above).
 
-| Signal | Score | Meaning |
-|---|---|---|
-| STRONG BUILD | above 0.50 | Strong case to add |
-| BUILD | 0.20 to 0.50 | Consider adding |
-| HOLD | -0.20 to 0.20 | No action |
-| TRIM | -0.50 to -0.20 | Consider reducing |
-| STRONG TRIM | below -0.50 | Strong case to reduce |
+**No forecasting value has been shown for these price labels.** They describe how low or high a price looks relative to its recent history. Higher scores mean lower relative prices.
 
-The score is a weighted sum. If an input is missing, the other weights are scaled up to total 100 %:
+| Price label | Score before rounding |
+|---|---|
+| Far below recent levels | ≥ 0.50 |
+| Below recent levels | ≥ 0.20 and < 0.50 |
+| Near recent levels | ≥ −0.20 and < 0.20 |
+| Above recent levels | ≥ −0.50 and < −0.20 |
+| Far above recent levels | < −0.50 |
 
-| Input | Weight | Reads as build when |
-|---|---|---|
-| RSI momentum | 25 % | RSI is below 30 |
-| 52-week position | 20 % | Price is near the 52-week low |
-| Price against 50-day average | 20 % | Price is below the average |
-| Price against 200-day average | 15 % | Price is below the average |
-| Insider trend, 90 days | 10 % | Open-market purchases exceed sales |
-| Portfolio weight | 10 % | The position is below its target weight |
+The score uses 25 parts RSI, 20 parts position in the 52-week range, 20 parts distance from the 50-day average and 15 parts distance from the 200-day average. The engine divides the sum by 80. All four inputs are required. Missing or stale data gives **not available** with a reason.
 
-A position set to `managed` uses the full range. A position set to `trim_only` never shows a build signal.
+The weight rule combines each symbol across the selected accounts and compares its share of priced holdings with each configured target and maximum. A missing holding price prevents a portfolio weight calculation. Insider activity and weight limits are separate from the price score. The reader translates old history labels without rewriting the files.
 
-Holdings come from Fidelity transaction files. Prices, fundamentals and SEC Form 4 insider trades come from yfinance. Prices are cached for 4 hours; fundamentals and insider trades for 24 hours.
+The daily cache can reuse prices for up to **4 calendar days**. Older closes are rejected even if a refresh fails. The intraday option checks file age during market hours. Fundamentals and insider trades have a default cache lifetime of 24 hours.
+
+The live command accepts only today's date. For historical data, use `assethold.analysis.daily_strategy.backtest.replay` with your own adjusted prices. The daily strategy package README explains the input table, benchmarks and ranges.
 
 ## Other tools
 

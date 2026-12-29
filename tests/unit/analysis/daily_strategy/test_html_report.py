@@ -8,11 +8,9 @@ All tests use synthetic PositionSignal objects — no network calls.
 from __future__ import annotations
 
 import sys
-from datetime import datetime, date
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
-
-import pytest
 
 # Stub yfinance before any module-under-test imports it.
 if "yfinance" not in sys.modules:
@@ -199,17 +197,19 @@ class TestSummarySection:
         # total = 5*400 + 20*120 + 8*500 = 2000 + 2400 + 4000 = 8400
         assert "8,400" in result
 
-    def test_summary_shows_build_count(self, tmp_path):
+    def test_summary_shows_below_count(self, tmp_path):
         signals = _make_signals()
         report = _make_report(tmp_path)
         result = report.generate(signals, report_date=datetime(2026, 2, 18))
-        assert "Build Signals" in result
+        # One of three scores (+.35) is above the +.20 threshold.
+        assert 'Below recent levels</div> <div class="stat-value">1</div>' in " ".join(result.split())
+        assert "Build Signals" not in result
 
-    def test_action_priority_table_present(self, tmp_path):
+    def test_weight_table_present(self, tmp_path):
         signals = _make_signals()
         report = _make_report(tmp_path)
         result = report.generate(signals, report_date=datetime(2026, 2, 18))
-        assert "Action Priority" in result
+        assert "Weight rule" in result and "Action Priority" not in result
 
 
 class TestTechnicalSection:
@@ -255,11 +255,11 @@ class TestFundamentalsSection:
         result = report.generate(signals, report_date=datetime(2026, 2, 18))
         assert "Fwd P/E" in result
 
-    def test_fundamentals_shows_analyst_rating(self, tmp_path):
+    def test_fundamentals_omits_recommendations(self, tmp_path):
         signals = _make_signals()
         report = _make_report(tmp_path)
         result = report.generate(signals, report_date=datetime(2026, 2, 18))
-        assert "Analyst Rating" in result
+        assert "Analyst Rating" not in result
 
 
 class TestComparisonMode:
@@ -328,9 +328,9 @@ class TestFetcherFieldsInSnapshot:
         result = report.generate([sig], report_date=datetime(2026, 2, 18))
         assert "22.5" in result
 
-    def test_analyst_rating_displayed_in_fundamentals(self, tmp_path):
+    def test_analyst_rating_omitted(self, tmp_path):
         sig = _make_signal("AAPL", price=200.0)
         sig.snapshot.analyst_rating = "strong_buy"
         report = _make_report(tmp_path)
         result = report.generate([sig], report_date=datetime(2026, 2, 18))
-        assert "strong_buy" in result
+        assert "strong_buy" not in result

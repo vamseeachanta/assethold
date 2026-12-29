@@ -90,20 +90,21 @@ class TestScoreToSignal:
     @pytest.mark.parametrize(
         "score,expected",
         [
-            (0.51, "STRONG BUILD"),
-            (0.50, "STRONG BUILD"),
-            (0.35, "BUILD"),
-            (0.20, "BUILD"),
-            (0.10, "HOLD"),
-            (0.00, "HOLD"),
-            (-0.10, "HOLD"),
-            (-0.20, "HOLD"),
-            (-0.35, "TRIM"),
-            (-0.50, "TRIM"),
-            (-0.51, "STRONG TRIM"),
-            (-1.00, "STRONG TRIM"),
+            (0.51, "Far below recent levels"),
+            (0.50, "Far below recent levels"),
+            (0.35, "Below recent levels"),
+            (0.20, "Below recent levels"),
+            (0.10, "Near recent levels"),
+            (0.00, "Near recent levels"),
+            (-0.10, "Near recent levels"),
+            (-0.20, "Near recent levels"),
+            (-0.35, "Above recent levels"),
+            (-0.50, "Above recent levels"),
+            (-0.51, "Far above recent levels"),
+            (-1.00, "Far above recent levels"),
         ],
     )
+    # The lower bound belongs to each band, e.g. +0.50 is the highest band.
     def test_thresholds(self, score, expected):
         assert _score_to_signal(score) == expected
 
@@ -114,30 +115,18 @@ class TestScoreToSignal:
 
 
 class TestRsiSignal:
-    def test_oversold_rsi_produces_build_signal(self):
-        eng = _engine()
-        snap = _snapshot(rsi_14=20.0, sma_50=None, sma_200=None, pct_from_52w_low=50.0)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        assert sig.score > 0
+    @pytest.mark.parametrize("rsi,expected", [(20, 0.312), (80, -0.312), (50, 0)])
+    def test_isolated_rsi(self, rsi, expected):
+        # Both averages equal price and range is half full. ±25/80 = ±0.3125.
+        snap = _snapshot(rsi_14=rsi, sma_50=300, sma_200=300)
+        assert _engine().score(_position(), snap).score == pytest.approx(
+            expected, abs=0.001
+        )
 
-    def test_overbought_rsi_produces_trim_signal(self):
-        eng = _engine()
-        snap = _snapshot(rsi_14=80.0, sma_50=None, sma_200=None, pct_from_52w_low=50.0)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        assert sig.score < 0
-
-    def test_neutral_rsi_gives_zero_contribution(self):
-        eng = _engine()
-        snap_neutral = _snapshot(rsi_14=50.0, sma_50=None, sma_200=None, pct_from_52w_low=50.0)
-        sig = eng.score(_position(), snap_neutral, portfolio_value=0)
-        # At 52w midpoint and RSI 50, score should be near 0
-        assert abs(sig.score) < 0.15
-
-    def test_rsi_none_does_not_crash(self):
-        eng = _engine()
-        snap = _snapshot(rsi_14=None, sma_50=None, sma_200=None)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        assert sig.signal in {"STRONG BUILD", "BUILD", "HOLD", "TRIM", "STRONG TRIM"}
+    def test_missing_rsi(self):
+        # Three of four inputs cannot produce a price score.
+        sig = _engine().score(_position(), _snapshot(rsi_14=None))
+        assert sig.score is None and "RSI" in sig.rationale[0]
 
     def test_rsi_boundary_exactly_oversold(self):
         eng = _engine()
@@ -155,109 +144,55 @@ class TestRsiSignal:
 # ---------------------------------------------------------------------------
 
 
-class TestWeek52Signal:
-    def test_near_52w_low_produces_positive_score(self):
-        eng = _engine()
-        snap = _snapshot(pct_from_52w_low=5.0, rsi_14=None, sma_50=None, sma_200=None)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        assert sig.score > 0
-
-    def test_near_52w_high_produces_negative_score(self):
-        eng = _engine()
-        snap = _snapshot(pct_from_52w_low=95.0, rsi_14=None, sma_50=None, sma_200=None)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        assert sig.score < 0
+@pytest.mark.parametrize("price,expected", [(246, 0.225), (354, -0.225)])
+def test_range_only(price, expected):
+    # (246 - 240)/120 = 5%, so 20*(1 - 2*.05)/80 = .225. At 95% reverse sign.
+    snap = _snapshot(
+        current_price=price,
+        sma_50=price,
+        sma_200=price,
+        pct_from_52w_low=5 if price == 246 else 95,
+    )
+    assert _engine().score(_position(), snap).score == expected
 
 
-# ---------------------------------------------------------------------------
-# SMA sub-signals
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("short,long,expected", [(375, 300, 0.125), (300, 250, -0.094)])
+def test_average_only(short, long, expected):
+    # At 300 the gaps are ±20%, capped to ±.5. 10/80=.125, -7.5/80=-.09375.
+    snap = _snapshot(sma_50=short, sma_200=long)
+    assert _engine().score(_position(), snap).score == expected
 
 
-class TestSmaSignals:
-    def test_price_below_sma50_positive_contribution(self):
-        eng = _engine()
-        snap = _snapshot(current_price=280.0, sma_50=300.0, sma_200=None, rsi_14=50.0, pct_from_52w_low=50.0)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        # Below SMA-50 should push score positive
-        assert sig.score > 0
-
-    def test_price_above_sma200_negative_contribution(self):
-        eng = _engine()
-        snap = _snapshot(current_price=350.0, sma_50=None, sma_200=300.0, rsi_14=50.0, pct_from_52w_low=50.0)
-        sig = eng.score(_position(), snap, portfolio_value=0)
-        # Above SMA-200 pushes score negative
-        assert sig.score < 0
-
-
-# ---------------------------------------------------------------------------
-# Portfolio weight sub-signal
-# ---------------------------------------------------------------------------
-
-
-class TestWeightSignal:
-    def test_underweight_managed_pushes_build(self):
-        eng = _engine()
-        # Portfolio = $100k, BRKB = $10k → 10% actual vs 25% target → underweight
-        pos = _position("BRKB", shares=33.33)
-        snap = _snapshot("BRKB", current_price=300.0)
-        sig = eng.score(pos, snap, portfolio_value=100_000)
-        # Weight sub-signal should be positive (build)
-        weight_notes = [n for n in sig.rationale if "target" in n.lower()]
-        assert any("under target" in n for n in weight_notes)
-
-    def test_overweight_managed_pushes_trim(self):
-        eng = _engine()
-        # Portfolio = $100k, BRKB = $40k → 40% actual vs 25% target → overweight
-        pos = _position("BRKB", shares=133.33)
-        snap = _snapshot("BRKB", current_price=300.0)
-        sig = eng.score(pos, snap, portfolio_value=100_000)
-        weight_notes = [n for n in sig.rationale if "target" in n.lower()]
-        assert any("over target" in n for n in weight_notes)
-
-    def test_trim_only_above_max_weight_negative(self):
-        eng = _engine()
-        # XOM max_weight = 15%; actual = 25% → should push trim
-        pos = _position("XOM", shares=83.33)
-        snap = _snapshot("XOM", current_price=300.0)
-        sig = eng.score(pos, snap, portfolio_value=100_000)
-        assert sig.score <= 0
-
-    def test_zero_portfolio_value_skips_weight_signal(self):
-        eng = _engine()
-        sig = eng.score(_position("BRKB"), _snapshot("BRKB"), portfolio_value=0)
-        weight_notes = [n for n in sig.rationale if "target" in n.lower() or "max" in n.lower()]
-        assert len(weight_notes) == 0
+@pytest.mark.parametrize("mode", ["managed", "trim_only"])
+@pytest.mark.parametrize("price,expected", [(240, 0.828), (360, -0.781)])
+def test_weight_rule_across_accounts(mode, price, expected):
+    # 2 shares at 240 or 360 out of 1000 = 48% or 72%, both above both limits.
+    # Low score (25+20+10+11.25)/80=.828125. High (-25-20-10-7.5)/80=-.78125.
+    cfg = {"targets": {"SYN": {"mode": mode, "target_weight": 30, "max_weight": 40}}}
+    pos = [_position("SYN", 1, account=a) for a in ("first", "second")]
+    snap = _snapshot(
+        "SYN",
+        current_price=price,
+        sma_50=300,
+        sma_200=300,
+        rsi_14=20 if price == 240 else 80,
+        pct_from_52w_low=0 if price == 240 else 100,
+    )
+    for sig in _engine(cfg).score_batch(pos, {"SYN": snap}, 1000):
+        assert sig.score == expected
+        assert (
+            "over target" in sig.weight_status and "over maximum" in sig.weight_status
+        )
 
 
-# ---------------------------------------------------------------------------
-# trim_only mode
-# ---------------------------------------------------------------------------
+def test_weight_without_total_and_under_target():
+    # 1*300/2000 = 15%, below 25%. Without the denominator no weight exists.
+    engine = _engine({"targets": {"SYN": {"target_weight": 25}}})
+    pos, snap = _position("SYN", 1), _snapshot("SYN")
+    assert "under target" in engine.score(pos, snap, 2000).weight_status
+    assert "not available" in engine.score(pos, snap).weight_status
 
 
-class TestTrimOnlyMode:
-    def test_score_never_positive_for_trim_only(self):
-        eng = _engine()
-        # Even with very oversold RSI and near 52w low, XOM score should be ≤ 0
-        snap = _snapshot("XOM", rsi_14=15.0, pct_from_52w_low=2.0)
-        sig = eng.score(_position("XOM"), snap, portfolio_value=100_000)
-        assert sig.score <= 0
-
-    def test_trim_only_can_still_hold(self):
-        eng = _engine()
-        snap = _snapshot("RIG", rsi_14=50.0, pct_from_52w_low=50.0, sma_50=None, sma_200=None)
-        pos = _position("RIG", shares=10.0)
-        sig = eng.score(pos, snap, portfolio_value=100_000)
-        assert sig.signal in {"HOLD", "TRIM", "STRONG TRIM"}
-
-    def test_trim_only_with_high_rsi_produces_trim(self):
-        eng = _engine()
-        snap = _snapshot("XOM", rsi_14=80.0, pct_from_52w_low=95.0)
-        sig = eng.score(_position("XOM"), snap, portfolio_value=100_000)
-        assert sig.signal in {"TRIM", "STRONG TRIM"}
-
-
-# ---------------------------------------------------------------------------
 # Rationale content
 # ---------------------------------------------------------------------------
 
@@ -295,21 +230,11 @@ class TestBatchScoring:
         results = eng.score_batch(positions, snapshots, portfolio_value=100_000)
         assert len(results) == 2
 
-    def test_nontradeable_gets_hold_signal(self):
-        eng = _engine()
-        pos = _position("FID 500 INDEX", tradeable=False)
-        results = eng.score_batch([pos], {}, portfolio_value=100_000)
-        assert results[0].signal == "HOLD"
-        assert "Non-tradeable" in results[0].rationale[0]
-
-    def test_missing_snapshot_is_unavailable(self):
-        # SYNTHETIC. With no quote, shares times price has no numeric result.
-        with pytest.raises(ValueError, match="not available.*price"):
-            _engine().score_batch([_position("SYN-A")], {}, portfolio_value=100_000)
-
-    def test_batch_respects_trim_only_mode(self):
-        eng = _engine()
-        pos = _position("XOM", shares=83.33)
-        snap = _snapshot("XOM", rsi_14=15.0, pct_from_52w_low=2.0)
-        results = eng.score_batch([pos], {"XOM": snap}, portfolio_value=100_000)
-        assert results[0].score <= 0
+    @pytest.mark.parametrize(
+        "tradeable,reason", [(False, "Non-tradeable"), (True, "missing")]
+    )
+    def test_unscored(self, tradeable, reason):
+        # No snapshot means no price observations.
+        (sig,) = _engine().score_batch([_position("SYN", tradeable=tradeable)], {})
+        assert sig.signal == "not available" and sig.score is None
+        assert reason in sig.rationale[0]

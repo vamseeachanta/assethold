@@ -10,7 +10,6 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
-import pytest
 
 # Stub yfinance so fetcher module imports cleanly.
 if "yfinance" not in sys.modules:
@@ -118,7 +117,8 @@ class TestReportStructure:
         reporter = _reporter(tmp_path)
         md = reporter.render([_sig("XOM", "TRIM", -0.35)], report_date=datetime(2026, 2, 17))
         assert "XOM" in md
-        assert "TRIM" in md
+        # -0.35 is between -0.50 and -0.20.
+        assert "Above recent levels" in md and "TRIM" not in md
 
 
 # ---------------------------------------------------------------------------

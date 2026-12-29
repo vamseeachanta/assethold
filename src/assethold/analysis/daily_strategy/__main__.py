@@ -6,19 +6,18 @@ Usage:
 
 Options:
     --accounts {all,individual,ira}   Filter to a specific account type (default: all)
-    --date YYYY-MM-DD                 Override today's date for the report
+    --date YYYY-MM-DD                 Check that the report date is today
     --no-cache                        Bypass market data cache
     --no-write                        Print to terminal only; do not write report files
     --config PATH                     Path to daily_strategy.yaml (default: $ASSETHOLD_DAILY_STRATEGY_CONFIG, then config/daily_strategy.yaml, then config/daily_strategy.example.yaml)
     --compare TICKER[,TICKER...]      Analyse arbitrary tickers alongside portfolio positions.
-                                      Tickers are comma-separated (e.g. AAPL,MSFT,NVDA).
+                                      Tickers are comma-separated (e.g. SYN1,SYN2).
                                       When omitted, the watchlist: section in config is used
                                       automatically if non-empty.
     --intraday                        Enable market-hours-aware caching: OHLCV TTL drops to
                                       `intraday_ttl_minutes` (config knob, default 15) during
                                       the NYSE regular session. Fails loud if the market is
-                                      closed at invocation time. The --date flag overrides the
-                                      report date but NOT the pre-flight check.
+                                      closed at invocation time. Only today is supported.
 """
 
 from __future__ import annotations
@@ -54,7 +53,7 @@ def _build_fetcher_kwargs(args: argparse.Namespace, config: dict) -> dict:
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m assethold.analysis.daily_strategy",
-        description="Generate daily build/hold/trim strategy for long-term portfolio positions.",
+        description="Describe recent prices and check portfolio weights.",
     )
     parser.add_argument(
         "--accounts",
@@ -66,7 +65,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         "--date",
         type=str,
         default=None,
-        help="Override today's date for the report (YYYY-MM-DD)",
+        help="Check that the report date is today (YYYY-MM-DD)",
     )
     parser.add_argument(
         "--no-cache",
@@ -112,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv or sys.argv[1:])
 
     # --intraday pre-flight: fail loud if NYSE regular session is not open NOW
-    # (independent of --date, which only controls the report date).
+    # (independent of --date).
     if args.intraday:
         from assethold.utils.market_hours import is_market_open, next_open
         if not is_market_open():
@@ -136,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
             report_date = datetime.strptime(args.date, "%Y-%m-%d")
         except ValueError:
             print(f"ERROR: Invalid date format '{args.date}'. Use YYYY-MM-DD.", file=sys.stderr)
+            return 1
+
+        if report_date.date() != datetime.today().date():
+            print("Report not available for --date outside today. Live inputs cannot "
+                  "be backdated. Use backtest.replay for historical prices.", file=sys.stderr)
             return 1
 
     # Load config
@@ -221,6 +225,9 @@ def main(argv: list[str] | None = None) -> int:
     snapshots_raw = fetcher.fetch_batch(fetch_tickers)
     # Re-key snapshots back to Fidelity tickers
     snapshots = {reverse_alias.get(t, t): s for t, s in snapshots_raw.items()}
+    failed = [ticker for ticker in tickers if snapshots.get(ticker) is None]
+    if failed:
+        print(f"WARNING: Could not fetch data for: {', '.join(failed)}", file=sys.stderr)
 
     from assethold.analysis.daily_strategy.signals import SignalEngine
     from assethold.portfolio.ledger import require_price
