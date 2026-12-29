@@ -34,6 +34,8 @@ def _cfg(tmp_path, targets, screening=None, prices=None):
     settings = {
         "data_dir": str(data),
         "targets": str(tmp_path / "targets.yml"),
+        "as_of": "2026-01-06",
+        "prices_as_of": "2026-01-06",
         "prices": prices or {"AAA": 10.0, "BBB": 10.0},
         "outputs": {
             "positions_csv": str(tmp_path / "out" / "positions.csv"),

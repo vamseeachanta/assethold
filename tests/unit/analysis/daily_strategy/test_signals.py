@@ -4,7 +4,7 @@ Unit tests for SignalEngine.
 All inputs are synthetic — no real market data or network calls.
 """
 
-from dataclasses import dataclass
+from datetime import date
 from typing import Optional
 
 import pytest
@@ -52,6 +52,7 @@ def _snapshot(
     return MarketSnapshot(
         ticker=ticker,
         current_price=current_price,
+        price_as_of=date.today(),
         week52_high=week52_high,
         week52_low=week52_low,
         pct_from_52w_low=pct_from_52w_low,
@@ -300,11 +301,10 @@ class TestBatchScoring:
         assert results[0].signal == "HOLD"
         assert "Non-tradeable" in results[0].rationale[0]
 
-    def test_missing_snapshot_gives_hold(self):
-        eng = _engine()
-        pos = _position("BRKB", tradeable=True)
-        results = eng.score_batch([pos], {}, portfolio_value=100_000)
-        assert results[0].signal == "HOLD"
+    def test_missing_snapshot_is_unavailable(self):
+        # SYNTHETIC. With no quote, shares times price has no numeric result.
+        with pytest.raises(ValueError, match="not available.*price"):
+            _engine().score_batch([_position("SYN-A")], {}, portfolio_value=100_000)
 
     def test_batch_respects_trim_only_mode(self):
         eng = _engine()

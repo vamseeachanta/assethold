@@ -13,6 +13,7 @@ try:
 except ImportError:
     yf = None  # type: ignore[assignment]
 
+from assethold.portfolio.ledger import require_price
 from assethold.portfolio.positions import Position
 
 # Fidelity uses different ticker symbols than Yahoo Finance for some stocks.
@@ -28,7 +29,7 @@ class AllocationRow:
 
     symbol: str
     shares: float
-    price: float
+    price: Optional[float]
     market_value: float
     current_pct: float
     target_pct: float
@@ -55,6 +56,9 @@ def fetch_prices(symbols: list[str]) -> dict[str, float]:
 
     prices: dict[str, float] = {}
     for sym in symbols:
+        if sym == "CASH":
+            prices[sym] = 1.0
+            continue
         try:
             yf_sym = YAHOO_TICKER_MAP.get(sym, sym)
             ticker = yf.Ticker(yf_sym)
@@ -97,8 +101,10 @@ def compute_allocation(
     for sym in all_symbols:
         pos = positions.get(sym)
         shares = pos.shares if pos else 0.0
-        price = prices.get(sym, 0.0)
-        mv = shares * price
+        price = 1.0 if sym == "CASH" else prices.get(sym)
+        if shares:
+            require_price(price)
+        mv = shares * price if price is not None else 0.0
         total_value += mv
         rows.append((sym, shares, price, mv))
 
@@ -121,7 +127,7 @@ def compute_allocation(
         result.append(AllocationRow(
             symbol=sym,
             shares=shares,
-            price=round(price, 2),
+            price=round(price, 2) if price is not None else None,
             market_value=round(mv, 2),
             current_pct=round(current_pct, 2),
             target_pct=round(target_pct, 2),
