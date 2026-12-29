@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """
 Unit tests for tax-lot aging, LTCG-aware trim selection, and realized P/L.
 

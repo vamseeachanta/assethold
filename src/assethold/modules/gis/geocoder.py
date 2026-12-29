@@ -102,7 +102,7 @@ class Geocoder:
         Returns None if the address cannot be resolved.
 
         Args:
-            address: Full property address, e.g. "123 Main St, Houston, TX 77002".
+            address: Full address supplied by the caller.
         """
         try:
             geolocator = self._get_geolocator()

@@ -4,7 +4,7 @@ Reference figures that decide, on a Houston commercial site, **what can be built
 can be re-let**. Collected because both questions come up repeatedly and both are usually
 answered by guesswork.
 
-All figures are from published municipal sources, cited below. **Verify against the
+The rate table uses published municipal sources cited below. The worked parcel is invented. **Verify against the
 current ordinance before relying on any of them** — rates change, and the applicable
 authority depends on the site.
 
@@ -62,9 +62,9 @@ For comparison, Harris County's rate for outfall to its underground storm system
 
 ### Why this matters more than it looks
 
-- **Detention is priced per acre of *site*, not per acre of new work.** On a 1.5-acre
-  parcel, going from ~58% to ~89% impervious moves the requirement from ~1.25 to ~1.48
-  acre-feet — about **65,000 cubic feet** of storage.
+- **Detention volume scales with site area.** For a SYNTHETIC 2-acre
+  example at 60% cover, the table gives 2 × 0.81 = 1.62 acre-feet.
+  At 90% cover the example gives 2 × 0.95 = 1.90 acre-feet.
 - **A site built before 2021 is grandfathered at materially lower rates.** Touching it may
   forfeit that. The FAQ states new scope "must use the new established detention rates"
   but does not settle whether the **whole site** must be retrofitted or only the new area.
@@ -157,3 +157,8 @@ demand of the new use should be checked *before* the building area.
 - Texas Alcoholic Beverage Code § 109.33 (municipal distance regulations)
 
 Compiled 2026-09-04.
+
+## Continual improvement
+
+Keep worked calculations separate from site records and check the applicable
+rate table whenever the underlying standard changes.

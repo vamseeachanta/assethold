@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """Unit tests for the TimelineBuilder module.
 
 Verifies chronological ordering, milestone ingestion from change events,
@@ -27,7 +28,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def builder() -> TimelineBuilder:
-    return TimelineBuilder(property_id="test-property-001", address="123 Main St")
+    return TimelineBuilder(property_id="test-property-001", address="Demo Site A")
 
 
 @pytest.fixture
@@ -38,7 +39,7 @@ def vegetation_loss_event() -> ChangeEvent:
         to_date=date(2005, 7, 1),
         magnitude=0.45,
         area_sqm=27000.0,
-        centroid=(29.76, -95.37),
+        centroid=(1.0, -2.0),
         description="Vegetation loss detected over 2.70 ha.",
         confidence="high",
     )
@@ -52,7 +53,7 @@ def vegetation_gain_event() -> ChangeEvent:
         to_date=date(2010, 7, 1),
         magnitude=0.12,
         area_sqm=10800.0,
-        centroid=(29.76, -95.37),
+        centroid=(1.0, -2.0),
         description="Vegetation gain.",
         confidence="medium",
     )
@@ -137,7 +138,7 @@ class TestDevelopmentMilestone:
 
 class TestDevelopmentTimeline:
     def test_add_milestone_keeps_chronological_order(self) -> None:
-        tl = DevelopmentTimeline(property_id="p1", address="1 Main St")
+        tl = DevelopmentTimeline(property_id="p1", address="Demo Site A")
         tl.add_milestone(
             DevelopmentMilestone(
                 event_date=date(2010, 1, 1), title="Later", description="", source="x"
@@ -152,7 +153,7 @@ class TestDevelopmentTimeline:
         assert tl.milestones[1].event_date == date(2010, 1, 1)
 
     def test_milestones_in_range_filters_correctly(self) -> None:
-        tl = DevelopmentTimeline(property_id="p1", address="1 Main St")
+        tl = DevelopmentTimeline(property_id="p1", address="Demo Site A")
         for year in [2000, 2005, 2010, 2015]:
             tl.add_milestone(
                 DevelopmentMilestone(
@@ -167,7 +168,7 @@ class TestDevelopmentTimeline:
         assert years_in_range == [2005, 2010]
 
     def test_to_dict_milestone_count_matches(self) -> None:
-        tl = DevelopmentTimeline(property_id="p1", address="1 Main St")
+        tl = DevelopmentTimeline(property_id="p1", address="Demo Site A")
         for year in [2000, 2005]:
             tl.add_milestone(
                 DevelopmentMilestone(
@@ -304,4 +305,4 @@ class TestTimelineBuilder:
         tl = builder.build()
         assert isinstance(tl, DevelopmentTimeline)
         assert tl.property_id == "test-property-001"
-        assert tl.address == "123 Main St"
+        assert tl.address == "Demo Site A"

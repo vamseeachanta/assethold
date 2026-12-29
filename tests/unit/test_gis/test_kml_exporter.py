@@ -1,3 +1,4 @@
+# SYNTHETIC locations and records for offline tests.
 """Unit tests for the KMLExporter module.
 
 Tests KML string generation (no simplekml dep), TimeSpan element presence,
@@ -33,7 +34,7 @@ def exporter(tmp_path) -> KMLExporter:
 def sample_timeline() -> DevelopmentTimeline:
     tl = DevelopmentTimeline(
         property_id="prop-001",
-        address="1 Main St, Houston, TX",
+        address="Demo Site A",
         start_date=date(2000, 1, 1),
         end_date=date(2020, 1, 1),
     )
@@ -45,7 +46,7 @@ def sample_timeline() -> DevelopmentTimeline:
             source="satellite-ndvi",
             change_type=ChangeType.CONSTRUCTION,
             confidence="high",
-            metadata={"centroid": (29.76, -95.37)},
+            metadata={"centroid": (1.0, -2.0)},
         ),
         DevelopmentMilestone(
             event_date=date(2015, 3, 15),
@@ -54,7 +55,7 @@ def sample_timeline() -> DevelopmentTimeline:
             source="permit",
             change_type=ChangeType.CONSTRUCTION,
             confidence="medium",
-            metadata={"centroid": (29.77, -95.38)},
+            metadata={"centroid": (1.01, -2.01)},
         ),
     ]
     return tl
@@ -159,7 +160,7 @@ class TestMilestonePlacemarkXml:
             title="Test Title",
             description="Test description.",
             source="test",
-            metadata={"centroid": (29.76, -95.37)},
+            metadata={"centroid": (1.0, -2.0)},
         )
         xml_str = KMLExporter._milestone_placemark_xml(m)
         assert "Test Title" in xml_str
@@ -182,11 +183,11 @@ class TestMilestonePlacemarkXml:
             title="T",
             description="D",
             source="s",
-            metadata={"centroid": (29.76, -95.37)},
+            metadata={"centroid": (1.0, -2.0)},
         )
         xml_str = KMLExporter._milestone_placemark_xml(m)
-        # Coordinates should be lon,lat → -95.37,29.76,0
-        assert "-95.37,29.76,0" in xml_str
+        # Coordinates should be lon,lat → -2.0,1.0,0
+        assert "-2.0,1.0,0" in xml_str
 
 
 # ---------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """ABOUTME: Unit tests for the insider-flags provider adapter (#43).
 ABOUTME: yfinance-schema rows map to the insider_tracker schema; all values synthetic."""
 

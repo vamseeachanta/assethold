@@ -9,11 +9,17 @@ Fails (exit 1) when a tracked file:
   2026-12-25 (raw broker emails, data-room files, personal brokerage reports,
   targets and caches, personal business, land and property documents, chat
   exports, and any PDF or office document), or
+* is a sensitive test fixture or example input without a SYNTHETIC marker,
+  or contains a machine-local path in a stock result, or
 * contains any literal listed in the ``LEAK_SCAN_EXTRA_PATTERNS`` environment
   variable (one per line, case-insensitive). CI fills it from a repository
   secret so that private names and numbers (for example the names of private
   repositories and account numbers) never have to be written into this public
   tree.
+
+Use a leading # SYNTHETIC comment, a synthetic: true field, or a SYNTHETIC
+source column in CSV. For a numeric matrix, tag the date header (SYNTHETIC).
+A marker documents intent. Reviewers still need to check the data itself.
 
 The scanner scans its own source too: its email pattern is assembled at run
 time, so the file does not match itself.
@@ -120,6 +126,50 @@ def _reserved_by_digest(path: str) -> bool:
 
 EXTRA_PATTERNS_ENV = "LEAK_SCAN_EXTRA_PATTERNS"
 
+# Match field names, not prose. A public ticker or quote by itself is not a
+# holding. Include Python fixture literals and keyword arguments as well as
+# mapping keys and CSV headers. Keep this check independent of private patterns.
+_FIELD = (
+    rb"parcel(?:[ _](?:id|number|area))?|land(?:[ _]area)?(?:[ _](?:acres|sqft))?|"
+    rb"lot_size(?:_sqft)?|area_sqft|acres|acreage|survey(?:[ _](?:id|number|calls))?|"
+    rb"(?:deed|alta)_calls|frontage_ft|assessed_value|street_name|zip_code|postal_code|"
+    rb"property_id|stations|depths|bearing|(?:\w+_)?address(?:[ _]line[12]?)?|street|"
+    rb"(?:min_|max_|center_)?(?:lat(?:itude)?|lon(?:gitude)?|lng)|coordinates|bbox|centroid|"
+    rb"holdings?(?:_csv)?|positions?|shares(?:[ _](?:held|owned))?|share_count|quantity|qty|"
+    rb"cost[ _]basis|avg_cost|market_value|portfolio_value|weights|transactions|"
+    rb"accounts?|account[ _](?:number|id)|target_allocation"
+)
+FIELD_RE = re.compile(rb"""\b(?:%s)\b["']?\s*[:=](?!=)""" % _FIELD, re.I)
+CSV_FIELD_RE = re.compile(rb"""(?:^|,)\s*["']?(?:%s)["']?\s*(?:,|$)""" % _FIELD, re.I | re.M)
+
+# A quadrant bearing is distinctive even in positional tuples. Plain "calls"
+# also occurs in option chains and mock call counters.
+GEOMETRY_RE = re.compile(rb"""\bParcel\s*\(|["'][NS]\s*\d[^,\r\n]{0,24}[EW]["']""", re.I)
+MARKER_RE = re.compile(
+    rb"""(?:^\s*|#\s*|^["']{3})SYNTHETIC\b(?!\s*[:=])"""
+    rb"""|\bsynthetic["']?\s*:\s*true\b|\b(?:source|provenance)["']?\s*:\s*["']?SYNTHETIC\b"""
+    rb"""|,\s*"?SYNTHETIC"?(?:,|\s*$)|\(SYNTHETIC\)(?:,|\s*$)""",
+    re.M | re.I,
+)
+LOCAL_PATH_RE = re.compile(rb"""(?:^|[\s"'])(?:[a-z]:[\\/]|/(?:home|Users)/|\\\\)""", re.I)
+
+
+def needs_marker(path: str, data: bytes) -> bool:
+    path = path.lower()
+    if (
+        path.startswith("examples/workflows/")
+        and "/outputs/" not in path
+        and path.endswith((".yaml", ".yml", ".csv", ".json"))
+    ):
+        return True
+    fixture = path.startswith(("tests/", "examples/", "fixtures/", "src/assethold/base_configs/"))
+    example_config = ".example." in path or (path.startswith("config/") and "example" in path)
+    if not (fixture or example_config):
+        return False
+    if path.endswith(".csv"):
+        return bool(CSV_FIELD_RE.search(data))
+    return bool(FIELD_RE.search(data) or GEOMETRY_RE.search(data))
+
 
 def tracked_files(root: Path) -> list[str]:
     out = subprocess.run(
@@ -145,6 +195,14 @@ def path_findings(paths: list[str]) -> list[str]:
 
 def content_findings(path: str, data: bytes, extra: list[bytes]) -> list[str]:
     findings = []
+    if needs_marker(path, data) and not MARKER_RE.search(data):
+        findings.append(f"{path}: missing SYNTHETIC marker")
+    if (
+        path.startswith("tests/modules/stocks/")
+        and "/results/" in path
+        and LOCAL_PATH_RE.search(data)
+    ):
+        findings.append(f"{path}: machine-local path")
     for m in OWNER_EMAIL_RE.finditer(data):
         if m.group(1).lower() not in ALLOWED_EMAIL_DOMAINS:
             findings.append(f"{path}: owner email address")
@@ -168,6 +226,7 @@ def scan(root: Path) -> list[str]:
     for p in paths:
         full = root / p
         if not full.is_file():
+            findings.append(f"{p}: not available (missing file)")
             continue
         findings.extend(content_findings(p, full.read_bytes(), extra))
     return findings

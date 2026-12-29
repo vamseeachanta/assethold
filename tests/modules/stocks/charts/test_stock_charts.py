@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Stock chart builders on synthetic data, with the real plotly package (#14).
 
 ``tests/conftest.py`` replaces plotly with a mock for the whole session, so

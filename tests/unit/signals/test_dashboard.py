@@ -1,3 +1,4 @@
+# SYNTHETIC test fixtures.
 """Unit tests for assethold.signals.dashboard (synthetic price data only)."""
 
 import sys

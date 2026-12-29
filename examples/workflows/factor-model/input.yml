@@ -10,7 +10,7 @@ factor_model:
   factors_csv: examples/workflows/factor-model/data/factors.csv
   factors_format: decimal
   returns_csv: examples/workflows/factor-model/data/returns.csv
-  date_column: date
+  date_column: date (SYNTHETIC)
   model: "3"
   returns_are_excess: false
   cov_type: hac

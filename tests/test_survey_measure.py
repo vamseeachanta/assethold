@@ -1,10 +1,7 @@
 """Unit tests for parcel measurement from deed calls and survey drawings.
 
-The traverse maths is the part worth guarding hardest. A sign error in a
-quadrant bearing, or a curve correction added where it should be subtracted,
-still produces a plausible-looking acreage — it just is not the parcel. So the
-tests here pin the closure and the area against figures a surveyor independently
-stated on a sealed drawing, not against this module's own output.
+SYNTHETIC fixtures. The area follows from a rectangle, a triangle and a sector.
+All distances are in feet. Rotation leaves the closure and area unchanged.
 
 No fixture files: the PNG reader is exercised against rasters this test encodes
 itself, so there is nothing to keep in sync.
@@ -46,11 +43,12 @@ from assethold.property.survey_measure import (
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("N 61-43-40 E", 61.727778),
-        ("S 28-16-20 E", 151.727778),
-        ("S 72-11-54 W", 252.198333),
-        ("N 00-15-58 E", 0.266111),
-        ("N 30-59-49 E", 30.996944),
+        # D + M/60 + S/3600, reflected about 180 or 360 for each quadrant.
+        ("N 12-15-36 E", 12.26),
+        ("S 37-30-18 E", 142.495),
+        ("S 20-06-36 W", 200.11),
+        ("N 00-12-18 E", 0.205),
+        ("N 45-29-42 W", 314.505),
         # Formatting the module has to tolerate, same angle each time.
         ("N45E", 45.0),
         ("n 45 00 00 e", 45.0),
@@ -69,61 +67,60 @@ def test_parse_bearing_covers_all_four_quadrants():
     assert parse_bearing("N 45 W") == pytest.approx(315.0)
 
 
-@pytest.mark.parametrize("bad", ["", "E 10 N", "N 91-00-00 E", "N 61-43-40", "north"])
+@pytest.mark.parametrize("bad", ["", "E 10 N", "N 91-00-00 E", "N 12-15-36", "north"])
 def test_parse_bearing_rejects_nonsense(bad):
     with pytest.raises(ValueError):
         parse_bearing(bad)
 
 
 # ---------------------------------------------------------------------------
-# Traverse closure and area, against a sealed ALTA survey
+# SYNTHETIC traverse. Rotate a 200 by 150 rectangle 30 degrees anticlockwise.
+# Starting just past the cut-back, walk clockwise. The west side includes the
+# chord of an inward 60 degree arc. Its chord equals its radius (48 ft).
 # ---------------------------------------------------------------------------
 
-# Field note from a sealed ALTA/ACSM survey of a 1.5628-acre commercial tract:
-# four courses, with the west line a right-of-way curve walked here on its chord.
-# Real calls rather than invented ones, so the recomputed area can be checked
-# against an acreage a licensed surveyor independently certified.
-ALTA_CALLS = [
-    ("N 61-43-40 E", 135.92),
-    ("S 28-16-20 E", 326.36),
-    ("S 72-11-54 W", 303.40),
-    ("N 01-22-43 E", 223.28),  # chord of a 5750.00 ft radius curve, arc 223.29
-    ("N 00-15-58 E", 77.85),
-    ("N 30-59-49 E", 17.19),  # cut-back corner, back to the point of beginning
+CALLS = [
+    ("N 60 E", 190),
+    ("S 30 E", 150),
+    ("S 60 W", 200),
+    ("N 30 W", 48),
+    ("N 30 W", 92),
+    ("N 15 E", 10 * math.sqrt(2)),
 ]
-ALTA_CURVE_RADIUS = 5750.00
-ALTA_CURVE_ARC = 223.29
-ALTA_STATED_SF = 68076.0
-ALTA_STATED_ACRES = 1.5628
 
 
-def test_alta_traverse_closes():
-    """A correctly transcribed metes-and-bounds description returns to its start."""
-    assert closure_error(traverse(ALTA_CALLS)) < 0.01
+def test_cut_back_traverse_closes():
+    # In the unrotated frame, x = 190 - 200 + 10, y = -150 + 48 + 92 + 10.
+    # The first leg projects to (190 cos 30°, 190 sin 30°).
+    points = traverse(CALLS)
+    assert points[1] == pytest.approx((95 * math.sqrt(3), 95))
+    assert closure_error(points) == pytest.approx(0, abs=1e-9)
 
 
-def test_alta_area_matches_surveyor_within_one_square_foot():
-    """The curve bulges into the tract, so its segment comes off the chord area."""
-    points = traverse(ALTA_CALLS)
-    chord_area = polygon_area(points)
-    segment = circular_segment_area(ALTA_CURVE_RADIUS, ALTA_CURVE_ARC)
-    assert chord_area - segment == pytest.approx(ALTA_STATED_SF, abs=1.0)
-    assert acres(chord_area - segment) == pytest.approx(ALTA_STATED_ACRES, abs=1e-4)
+def test_area_with_inward_arc_and_cut_back():
+    # Chord polygon = 200 * 150 - 10 * 10 / 2 = 29,950.
+    # Subtract a sixth of a circle less an equilateral triangle of side 48.
+    # 29,950 - (384π - 576√3) = 29,741.289686 ft². Divide by 43,560 for acres.
+    chord_area = polygon_area(traverse(CALLS))
+    assert chord_area == pytest.approx(29950, abs=1e-8)
+    area = chord_area - circular_segment_area(48, 16 * math.pi)
+    assert area == pytest.approx(29741.289686, abs=1e-6)
+    assert acres(area) == pytest.approx(0.682766063, abs=1e-9)
 
 
 def test_curve_correction_is_not_negligible_but_is_small():
-    """Guards the sign: adding rather than subtracting misses by twice the segment."""
-    segment = circular_segment_area(ALTA_CURVE_RADIUS, ALTA_CURVE_ARC)
-    assert 100.0 < segment < 250.0
-    wrong_sign = polygon_area(traverse(ALTA_CALLS)) + segment
-    assert abs(wrong_sign - ALTA_STATED_SF) > 300.0
+    # Arc = 2π * 48 / 6. Reversing the sign adds 2 * (384π - 576√3).
+    segment = circular_segment_area(48, 16 * math.pi)
+    assert segment == pytest.approx(208.710314, abs=1e-6)
+    wrong_sign = polygon_area(traverse(CALLS)) + segment
+    assert wrong_sign - 29741.289686 == pytest.approx(417.420628, abs=1e-6)
 
 
 def test_transcription_error_is_caught_by_closure():
-    """Two digits transposed in one distance breaks closure, which is the point."""
-    corrupted = list(ALTA_CALLS)
-    corrupted[1] = ("S 28-16-20 E", 362.36)  # 326.36 mistyped
-    assert closure_error(traverse(corrupted)) > 30.0
+    # Transposing two digits shortens just one leg by 150 - 105 = 45 ft.
+    corrupted = list(CALLS)
+    corrupted[1] = ("S 30 E", 105)
+    assert closure_error(traverse(corrupted)) == pytest.approx(45, abs=1e-9)
 
 
 def test_polygon_area_ignores_a_repeated_closing_vertex():
@@ -147,23 +144,23 @@ def test_acres_conversion():
 
 
 def test_to_baseline_frame_puts_the_baseline_on_the_u_axis():
-    points = traverse(ALTA_CALLS)
+    points = traverse(CALLS)
     pob, ne, se = points[0], points[1], points[2]
     uv = to_baseline_frame([pob, ne, se], origin=ne, along=se, interior=pob)
     ne_uv, se_uv = uv[1], uv[2]
     assert ne_uv == pytest.approx((0.0, 0.0), abs=1e-6)
-    assert se_uv[0] == pytest.approx(326.36, abs=1e-6)
+    assert se_uv[0] == pytest.approx(150, abs=1e-6)
     assert se_uv[1] == pytest.approx(0.0, abs=1e-6)
-    # The interior point must land on the positive v side, whichever way the
-    # baseline happens to run.
-    assert uv[0][1] > 0
+    # The first side runs perpendicular to the 150 ft baseline for 200 - 10 ft.
+    assert uv[0] == pytest.approx((0, 190), abs=1e-6)
 
 
 def test_baseline_frame_preserves_area():
     """A rotation and translation must not change the acreage."""
-    points = traverse(ALTA_CALLS)[:-1]
+    points = traverse(CALLS)[:-1]
     uv = to_baseline_frame(points, origin=points[1], along=points[2], interior=points[0])
-    assert polygon_area(uv) == pytest.approx(polygon_area(points), rel=1e-9)
+    # 200 * 150 - 10² / 2, unchanged by the change of frame.
+    assert polygon_area(uv) == pytest.approx(29950, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------
