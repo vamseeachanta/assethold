@@ -19,13 +19,12 @@ Comparison mode (triggered when ``comparison_mode=True``):
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from assethold.analysis.daily_strategy.history import SignalChange
-from assethold.analysis.daily_strategy.signals import PositionSignal
+from assethold.analysis.daily_strategy.signals import PositionSignal, account_signals
 
 # ------------------------------------------------------------------
 # Constants
@@ -95,6 +94,7 @@ class DailyStrategyHtmlReport:
         report_date: Optional[datetime] = None,
         changes: Optional[list[SignalChange]] = None,
         comparison_mode: bool = False,
+        cash: float = 0.0,
     ) -> str:
         """
         Render the full HTML report as a string.
@@ -112,7 +112,7 @@ class DailyStrategyHtmlReport:
         date = report_date or datetime.today()
         tradeable = [s for s in signals if s.position.tradeable and s.snapshot is not None]
 
-        total_value = sum(
+        total_value = cash + sum(
             s.position.shares * s.snapshot.current_price for s in tradeable
         )
 
@@ -129,7 +129,7 @@ class DailyStrategyHtmlReport:
         if comparison_mode:
             html_parts.append(self._section_comparison_matrix(tradeable))
         else:
-            html_parts.append(self._section_portfolio(signals, tradeable, total_value))
+            html_parts.append(self._section_portfolio(signals, tradeable, total_value, cash))
 
         html_parts.append(self._section_signal_details(tradeable, total_value))
         html_parts.append(self._footer())
@@ -143,6 +143,7 @@ class DailyStrategyHtmlReport:
         report_date: Optional[datetime] = None,
         changes: Optional[list[SignalChange]] = None,
         comparison_mode: bool = False,
+        cash: float = 0.0,
     ) -> Path:
         """Render and write the report to disk; return the output path."""
         date = report_date or datetime.today()
@@ -151,7 +152,7 @@ class DailyStrategyHtmlReport:
         path = self.output_dir / filename
         path.write_text(
             self.generate(signals, report_date=date, changes=changes,
-                          comparison_mode=comparison_mode),
+                          comparison_mode=comparison_mode, cash=cash),
             encoding="utf-8",
         )
         return path
@@ -582,10 +583,9 @@ class DailyStrategyHtmlReport:
         all_signals: list[PositionSignal],
         tradeable: list[PositionSignal],
         total_value: float,
+        cash: float = 0.0,
     ) -> str:
-        by_account: dict[str, list[PositionSignal]] = defaultdict(list)
-        for sig in all_signals:
-            by_account[sig.position.account].append(sig)
+        by_account = account_signals(all_signals)
 
         account_sections = []
         for account, acct_sigs in sorted(by_account.items()):
@@ -614,6 +614,9 @@ class DailyStrategyHtmlReport:
         # Pie chart: weight distribution across tradeable positions
         labels = [s.position.ticker for s in tradeable]
         values = [s.position.shares * s.snapshot.current_price for s in tradeable]
+        if cash:
+            labels.append("Cash")
+            values.append(cash)
         pie_chart = self._pie_chart("portfolio_pie", labels, values, "Portfolio Weight Distribution")
 
         return f"""
