@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 from assethold.modules.workflow_io import (
@@ -14,6 +15,7 @@ from assethold.portfolio.allocation import (
     AllocationRow,
     allocation_to_dataframe,
     compute_allocation,
+    quote_issue,
 )
 from assethold.portfolio.ingest import load_all_csvs, load_config
 from assethold.portfolio.positions import compute_positions, positions_to_dataframe
@@ -32,7 +34,7 @@ def screen(
 ) -> tuple[str, dict]:
     """Return the screening verdict and its details for an allocation.
 
-    FAIL when the target weights do not sum to 1 or no position is priced
+    FAIL when the target weights do not sum to 1 or a holding is unpriced
     (invalid input). FLAG when any symbol's current weight differs from its
     target by more than ``allocation_tolerance_pct`` percentage points in either
     direction; otherwise PASS. The drift is the allocation's ``delta_pct``.
@@ -46,15 +48,24 @@ def screen(
     if abs(target_sum - 1.0) > TARGET_SUM_TOLERANCE:
         fail_reasons.append(f"target weights sum to {round(target_sum, 6)}, not 1")
     if not allocation:
-        fail_reasons.append("no priced position: allocation is empty")
+        fail_reasons.append("not available: no priced position")
+
+    unavailable = list(dict.fromkeys(row.signal for row in allocation if row.delta_pct is None))
+    if unavailable:
+        return "FAIL", {
+            "max_abs_drift_pct": None,
+            "drift_pct": {},
+            "thresholds": {"allocation_tolerance_pct": tolerance},
+            "reasons": fail_reasons + unavailable,
+        }
 
     drift_reasons = [
         f"{row.symbol} drifts {row.delta_pct} pct points from target (tolerance {tolerance})"
         for row in allocation
-        if abs(row.delta_pct) > tolerance
+        if row.delta_pct is not None and abs(row.delta_pct) > tolerance
     ]
     details = {
-        "max_abs_drift_pct": max((abs(r.delta_pct) for r in allocation), default=None),
+        "max_abs_drift_pct": max((abs(r.delta_pct) for r in allocation if r.delta_pct is not None), default=None),
         "drift_pct": {row.symbol: row.delta_pct for row in allocation},
         "thresholds": {"allocation_tolerance_pct": tolerance},
         "reasons": fail_reasons or drift_reasons,
@@ -75,16 +86,27 @@ class PortfolioWorkflow:
         transactions = load_all_csvs(Path(settings["data_dir"]), config=config)
         positions = compute_positions(transactions)
 
-        prices = {
-            symbol: float(price)
-            for symbol, price in settings.get("prices", {}).items()
-        }
+        prices = {}
+        for symbol, price in (settings.get("prices") or {}).items():
+            try:
+                prices[symbol] = float(price)
+            except (TypeError, ValueError):
+                continue  # compute_allocation reports every missing holding.
+        # Historical runs use the requested valuation date, never the wall clock.
+        price_issue = None
+        if settings.get("as_of") is not None:
+            try:
+                price_issue = quote_issue(date.fromisoformat(str(settings.get("prices_as_of"))),
+                                          date.fromisoformat(str(settings["as_of"])))
+            except ValueError:
+                price_issue = "missing or invalid quote date"
         trim_pct = float(config.get("trim_rules", {}).get("threshold_pct", 5.0))
         allocation = compute_allocation(
             positions,
             config.get("target_allocation", {}),
             prices=prices,
             trim_threshold_pct=trim_pct,
+            price_issue=price_issue,
         )
 
         positions_file = output_path(outputs["positions_csv"])

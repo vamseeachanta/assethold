@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from assethold.modules.asset_value.projection import SCENARIOS, summarise
+from assethold.modules.asset_value.projection import GROSS, NET, SCENARIOS, return_key, summarise
 
 EDUCATION_LINE = (
     "General education only, not personalised financial advice: no security is named "
@@ -57,18 +57,19 @@ def _names(items: list[tuple[str, float]]) -> str:
 
 def _table(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]]) -> list[str]:
     by = {(r["asset_class"], r["scenario"]): r for r in rows}
-    net = "net_real_return_pct_per_yr" in rows[0]
+    key = return_key(rows)
+    net = key == NET
     out = [
         "| Class | Base | Higher inflation | Policy normalised | Low | High | Price vs anchor (%) |"
-        + (" Base net of fees and tax |" if net else ""),
+        + (" Base gross |" if net else ""),
         "|---|---|---|---|---|---|---|" + ("---|" if net else ""),
     ]
     for name, s in summary.items():
-        cells = [_pct(by[(name, sc)]["real_return_pct_per_yr"]) for sc in SCENARIOS]
+        cells = [_pct(by[(name, sc)][key]) for sc in SCENARIOS]
         out.append(
             f"| {name} | {' | '.join(cells)} | {_pct(s['low_pct_per_yr'])} | "
             f"{_pct(s['high_pct_per_yr'])} | {_gap(s['price_vs_anchor_pct'])} |"
-            + (f" {_pct(by[(name, 'base')]['net_real_return_pct_per_yr'])} |" if net else "")
+            + (f" {_pct(by[(name, 'base')][GROSS])} |" if net else "")
         )
     return out
 
@@ -76,7 +77,8 @@ def _table(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]]) -> li
 def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], horizon: float,
               lowest: tuple[str, str, float]) -> list[str]:
     by = {(r["asset_class"], r["scenario"]): r for r in rows}
-    ret = {k: r["real_return_pct_per_yr"] for k, r in by.items()}
+    key = return_key(rows)
+    ret = {k: r[key] for k, r in by.items()}
     names = list(summary)
     delta = {n: ret[(n, "higher_inflation")] - ret[(n, "base")] for n in names}
     drop = min(names, key=lambda n: delta[n])
@@ -90,13 +92,14 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
     negative_income = [n for n in names if inc[n] < 0]
     no_income = [n for n in names if inc[n] == 0]
     h = f"{horizon:g}"
-    if "net_real_return_pct_per_yr" in rows[0]:
-        cost = {n: base[n] - by[(n, "base")]["net_real_return_pct_per_yr"] for n in names}
+    if key == NET:
+        gross = {n: by[(n, "base")][GROSS] for n in names}
+        cost = {n: gross[n] - base[n] for n in names}
         most = max(names, key=lambda n: cost[n])
         least = min(names, key=lambda n: cost[n])
         fees_ev = (f" The base return after fees and tax is lower by {_pct(cost[least])} ({least}) to "
-                   f"{_pct(cost[most])} %/yr ({most}): {most} goes from {_pct(base[most])} to "
-                   f"{_pct(by[(most, 'base')]['net_real_return_pct_per_yr'])} %/yr real (Table 1, last column).")
+                   f"{_pct(cost[most])} %/yr ({most}): {most} goes from {_pct(gross[most])} gross to "
+                   f"{_pct(base[most])} %/yr net (Table 1).")
     else:
         fees_ev = " Fees and tax are not modelled here."
 
@@ -132,21 +135,21 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
         lev_ev = (f"borrowing half the position at no real cost and holding it for {h} years loses all the "
                   "equity: the loan is larger than the asset at the end.")
     return [
-        "- **Know your real return after inflation, fees and tax.** Evidence: from the base to the "
+        "- **Inflation, fees and tax.** Evidence: from the base to the "
         f"higher-inflation scenario the largest change is {drop}, {_pct(base[drop])} to "
         f"{_pct(ret[(drop, 'higher_inflation')])} %/yr real (Table 1).{fees_ev}",
-        "- **Keep costs low.** Evidence: a cost of 1 %/yr comes off the real return almost point for "
+        "- **Compounding costs.** Evidence: a cost of 1 %/yr comes off the real return almost point for "
         f"point; over {h} years it leaves {0.99 ** horizon:.3f} of the ending wealth the same return "
         "would give without it.",
-        "- **Diversify across classes that respond differently to inflation.** Evidence: from the base "
+        "- **Sensitivity to inflation.** Evidence: from the base "
         f"to the higher-inflation scenario the change runs from {delta[drop]:+.3f} %/yr ({drop}) to "
         f"{delta[rise]:+.3f} %/yr ({rise}) (Table 1).",
-        f"- **Hold cash for needs, not for return.** Evidence: {cash_ev}",
-        "- **Rebalance by rule.** Evidence: base real returns run from "
+        f"- **Cash returns.** Evidence: {cash_ev}",
+        "- **Changes in weights.** Evidence: base real returns run from "
         f"{_pct(base[worst])} %/yr ({worst}) to {_pct(base[best])} %/yr ({best}); left alone for {h} "
         f"years, an even split of the two drifts to {w_best:.3f} / {1 - w_best:.3f}.",
-        f"- **Prefer assets with real income.** Evidence: {income_ev}",
-        "- **Avoid leverage you cannot carry through the worst scenario.** Evidence: the lowest real "
+        f"- **Sources of real income.** Evidence: {income_ev}",
+        "- **Borrowing in the lowest-return scenario.** Evidence: the lowest real "
         f"return in Table 1 is {_pct(lval)} %/yr ({lname}, {SCENARIO_LABELS[lscen]}); {lev_ev}",
     ]
 
@@ -154,7 +157,12 @@ def _practice(rows: list[dict[str, Any]], summary: dict[str, dict[str, Any]], ho
 def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path: str | None = None,
                  title: str = "Asset classes in real terms: anchors and 10-year ranges") -> Report:
     """Markdown and HTML report from validated inputs and their projection rows."""
+    costs = spec.get("costs")
+    key = return_key(rows, costs=costs is not None)
+    basis = "net of fees and tax" if key == NET else "gross before fees and tax"
     summary = summarise(rows)
+    if set(summary) != set(spec["classes"]):
+        raise ValueError("not available: class projections do not match inputs")
     horizon = float(spec.get("horizon_years", 10))
     gaps = [(n, s["price_vs_anchor_pct"]) for n, s in summary.items()]
     no_anchor = [n for n, g in gaps if g is None]
@@ -167,10 +175,10 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
     best_val: dict[str, float] = {}
     for sc in SCENARIOS:
         mine = [r for r in rows if r["scenario"] == sc]
-        top = max(mine, key=lambda r: r["real_return_pct_per_yr"])
-        best[sc], best_val[sc] = top["asset_class"], top["real_return_pct_per_yr"]
-    low_row = min(rows, key=lambda r: r["real_return_pct_per_yr"])
-    lowest = (low_row["asset_class"], low_row["scenario"], low_row["real_return_pct_per_yr"])
+        top = max(mine, key=lambda r: r[key])
+        best[sc], best_val[sc] = top["asset_class"], top[key]
+    low_row = min(rows, key=lambda r: r[key])
+    lowest = (low_row["asset_class"], low_row["scenario"], low_row[key])
 
     synthetic = spec.get("synthetic") is True
     md: list[str] = [f"# {title}", "", EDUCATION_LINE, ""]
@@ -178,7 +186,7 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
         md += ["**SYNTHETIC inputs: the figures exercise the method and describe no market.** "
                "No class is rich or cheap in fact on these numbers.", ""]
 
-    md += ["## Executive summary", ""]
+    md += ["## Executive summary", "", f"All return rankings and ranges are **{basis}**.", ""]
     if above:
         md.append(f"- Above {'their anchors' if len(above) > 1 else 'its anchor'}: {_names(above)}; "
                   "rich on this measure.")
@@ -204,14 +212,12 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
 
     md += ["## Real returns", ""]
     md += _table(rows, summary)
-    costs = spec.get("costs")
-    md += ["", f"Table 1. Annual real return over {horizon:g} years by scenario, %/yr; low and high over "
-           "the three scenarios; price against its anchor, % (base inputs)"
-           + ("; base real return net of the input file's fees and tax, %/yr." if costs is not None else "."),
-           ""]
+    md += ["", f"Table 1. Annual real returns {basis} over {horizon:g} years (%/yr). "
+           "Low and high span all three scenarios. Price gaps use base inputs."
+           + (" The last column shows the gross base return." if key == NET else ""), ""]
 
     md += ["## Method in brief", "",
-           "Each class gets a fundamental anchor, and its annual real return over the horizon H is:", "",
+           "The gross annual real return over horizon H follows this formula.", "",
            "    (1 + income yield) x (1 + real growth) x (1 + price gap) ^ (-1/H) - 1", "",
            "Bonds held to maturity and cash omit the last factor. Anchors, sources and assumptions: "
            "`docs/asset_value_method.md`. Scenario bases:", ""]
@@ -232,7 +238,7 @@ def build_report(spec: dict[str, Any], rows: list[dict[str, Any]], *, chart_path
         md += ["", f"Input file note: {spec['source_note']}"]
 
     md += ["", "## Good practice for any holder", "",
-           "General steps, each tied to a figure above; none names a security.", ""]
+           "Each calculation uses the figures above.", ""]
     md += _practice(rows, summary, horizon, lowest)
 
     md += ["", "## Continual improvement", "",

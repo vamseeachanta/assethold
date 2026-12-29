@@ -17,6 +17,7 @@ Fees and tax (issue #45) are caller inputs in an optional ``costs`` block; see
 from __future__ import annotations
 
 import inspect
+import math
 from pathlib import Path
 from typing import Any
 
@@ -215,15 +216,35 @@ def project_from_file(path: str | Path) -> list[dict[str, Any]]:
     return project(load_inputs(path))
 
 
+GROSS = "real_return_pct_per_yr"
+NET = "net_real_return_pct_per_yr"
+
+
+def return_key(rows: list[dict[str, Any]], *, costs: bool = False) -> str:
+    """Select one basis for every scenario, refusing incomplete comparisons."""
+    if not rows:
+        raise ValueError("not available: missing projection rows")
+    net = costs or any(NET in row or "fee_fraction_per_yr" in row or "tax_rate_fraction" in row
+                       for row in rows)
+    key = NET if net else GROSS
+    for row in rows:
+        if row.get(key) is None or not math.isfinite(row[key]):
+            raise ValueError(f"not available: missing or invalid {key}")
+    return key
+
+
 def summarise(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Per class: base return (bar), low/high over all scenarios (whiskers), base price gap."""
+    key = return_key(rows)
     out: dict[str, dict[str, Any]] = {}
     for cname in dict.fromkeys(r["asset_class"] for r in rows):
         mine = [r for r in rows if r["asset_class"] == cname]
+        if len(mine) != len(SCENARIOS) or {r["scenario"] for r in mine} != set(SCENARIOS):
+            raise ValueError(f"not available: incomplete or duplicate scenarios for {cname}")
         base = next(r for r in mine if r["scenario"] == "base")
-        vals = [r["real_return_pct_per_yr"] for r in mine]
+        vals = [r[key] for r in mine]
         out[cname] = {
-            "base_pct_per_yr": base["real_return_pct_per_yr"],
+            "base_pct_per_yr": base[key],
             "low_pct_per_yr": min(vals),
             "high_pct_per_yr": max(vals),
             "price_vs_anchor_pct": base["price_vs_anchor_pct"],

@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from assethold.modules.asset_value.projection import summarise
+from assethold.modules.asset_value.projection import NET, return_key, summarise
 
 # Okabe and Ito (2008), "Color Universal Design", colour-blind-safe palette.
 BLUE = "#0072B2"
@@ -22,6 +22,7 @@ def write_chart(rows: list[dict[str, Any]], out: str | Path, *, source_note: str
     import matplotlib.pyplot as plt
 
     summary = summarise(rows)
+    basis = "net of fees and tax" if return_key(rows) == NET else "gross"
     names = list(summary)
     x = range(len(names))
     base = [summary[n]["base_pct_per_yr"] for n in names]
@@ -33,7 +34,7 @@ def write_chart(rows: list[dict[str, Any]], out: str | Path, *, source_note: str
     ax1.bar(x, base, color=BLUE, yerr=[lo, hi], capsize=4, ecolor="black")
     ax1.axhline(0, color="black", linewidth=0.8)
     ax1.set_ylabel("Real return, base scenario (%/yr)")
-    ax1.set_title("10-year real return range by asset class (whiskers: all three scenarios)")
+    ax1.set_title(f"10-year real returns, {basis} (whiskers span all scenarios)")
 
     ax2.bar(x, [g if g is not None else 0.0 for g in gaps],
             color=[ORANGE if g is not None else GREY for g in gaps])

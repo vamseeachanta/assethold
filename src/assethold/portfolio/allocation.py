@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from datetime import date
 from typing import Optional
 
 import pandas as pd
@@ -28,12 +30,12 @@ class AllocationRow:
 
     symbol: str
     shares: float
-    price: float
-    market_value: float
-    current_pct: float
+    price: float | None
+    market_value: float | None
+    current_pct: float | None
     target_pct: float
-    delta_pct: float
-    signal: str  # "trim", "accumulate", or "hold"
+    delta_pct: float | None
+    signal: str  # An unavailable allocation carries the reason here.
 
 
 @dataclass
@@ -41,7 +43,23 @@ class NewMoneySplit:
     """How to deploy a given dollar amount across target symbols."""
 
     total_usd: float
-    allocations: list[tuple[str, float, int]]  # (symbol, dollars, shares)
+    allocations: list[tuple[str, float, int | None]]  # (symbol, dollars, shares)
+
+
+MAX_QUOTE_AGE_DAYS = 5  # Same window as the daily report's history request.
+
+
+def valid_price(price: float | None) -> bool:
+    return price is not None and math.isfinite(price) and price > 0
+
+
+def quote_issue(quoted: date, as_of: date) -> str | None:
+    age = (as_of - quoted).days
+    if age < 0:
+        return "future quote"
+    if age > MAX_QUOTE_AGE_DAYS:
+        return "stale quote"
+    return None
 
 
 def fetch_prices(symbols: list[str]) -> dict[str, float]:
@@ -59,8 +77,10 @@ def fetch_prices(symbols: list[str]) -> dict[str, float]:
             yf_sym = YAHOO_TICKER_MAP.get(sym, sym)
             ticker = yf.Ticker(yf_sym)
             hist = ticker.history(period="5d")
-            if not hist.empty:
-                prices[sym] = float(hist["Close"].iloc[-1])
+            if not hist.empty and not quote_issue(hist.index[-1].date(), date.today()):
+                price = float(hist["Close"].iloc[-1])
+                if valid_price(price):
+                    prices[sym] = price
         except Exception:
             pass
     return prices
@@ -71,6 +91,8 @@ def compute_allocation(
     target_allocation: dict[str, float],
     prices: Optional[dict[str, float]] = None,
     trim_threshold_pct: float = 5.0,
+    *,
+    price_issue: str | None = None,
 ) -> list[AllocationRow]:
     """Compare current portfolio allocation to targets.
 
@@ -79,6 +101,7 @@ def compute_allocation(
         target_allocation: Target weights from config (symbol -> fraction).
         prices: Current prices (symbol -> price).  If None, fetches live.
         trim_threshold_pct: Flag positions this many pct points over target.
+        price_issue: Reason the supplied price snapshot is unusable.
 
     Returns:
         List of AllocationRow sorted by delta (most over-weight first).
@@ -91,22 +114,29 @@ def compute_allocation(
     if prices is None:
         prices = fetch_prices(all_symbols)
 
-    # Compute market values.
-    rows = []
-    total_value = 0.0
-    for sym in all_symbols:
-        pos = positions.get(sym)
-        shares = pos.shares if pos else 0.0
-        price = prices.get(sym, 0.0)
-        mv = shares * price
-        total_value += mv
-        rows.append((sym, shares, price, mv))
+    missing = sorted(sym for sym, pos in positions.items()
+                     if pos.shares > 0 and not valid_price(prices.get(sym)))
+    if missing and not price_issue:
+        price_issue = "missing, invalid or stale quote for " + ", ".join(missing)
+    if price_issue:
+        # Even a priced holding has no known weight without the denominator.
+        return [
+            AllocationRow(sym, positions[sym].shares if sym in positions else 0.0,
+                          None, None, None, target_allocation.get(sym, 0.0) * 100,
+                          None, f"not available: {price_issue}")
+            for sym in all_symbols
+        ]
 
+    total_value = sum(pos.shares * prices[sym] for sym, pos in positions.items()
+                      if pos.shares > 0)
     if total_value <= 0:
         return []
 
     result = []
-    for sym, shares, price, mv in rows:
+    for sym in all_symbols:
+        shares = positions[sym].shares if sym in positions else 0.0
+        price = prices.get(sym)
+        mv = shares * prices[sym] if shares else 0.0
         current_pct = (mv / total_value) * 100
         target_pct = target_allocation.get(sym, 0.0) * 100
         delta = current_pct - target_pct
@@ -121,7 +151,7 @@ def compute_allocation(
         result.append(AllocationRow(
             symbol=sym,
             shares=shares,
-            price=round(price, 2),
+            price=round(price, 2) if price is not None and valid_price(price) else None,
             market_value=round(mv, 2),
             current_pct=round(current_pct, 2),
             target_pct=round(target_pct, 2),
@@ -129,7 +159,7 @@ def compute_allocation(
             signal=signal,
         ))
 
-    result.sort(key=lambda r: r.delta_pct, reverse=True)
+    result.sort(key=lambda r: r.delta_pct if r.delta_pct is not None else -math.inf, reverse=True)
     return result
 
 
@@ -155,8 +185,8 @@ def new_money_split(
     allocations = []
     for sym, weight in split_config.items():
         dollars = amount_usd * weight
-        price = prices.get(sym, 0.0)
-        shares = int(dollars // price) if price > 0 else 0
+        price = prices.get(sym)
+        shares = int(dollars // price) if price is not None and valid_price(price) else None
         allocations.append((sym, round(dollars, 2), shares))
 
     return NewMoneySplit(total_usd=amount_usd, allocations=allocations)

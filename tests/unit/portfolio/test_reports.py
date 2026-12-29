@@ -167,3 +167,33 @@ def test_main_prints_report(report_inputs: tuple[Path, Path], monkeypatch: pytes
     reports.main()
     out = capsys.readouterr().out
     assert "CURRENT POSITIONS" in out and "NEW MONEY SPLIT — $500.00" in out
+
+
+def test_missing_quote_suppresses_totals_and_alerts(report_inputs, monkeypatch):
+    # SYNTHETIC 50 × unknown minus 500 is unknown, as is the 4000 + 50 × unknown total.
+    monkeypatch.setattr(reports, "fetch_prices",
+                        lambda symbols: {k: v for k, v in PRICES.items() if k != "LOSSCO"})
+    text = reports.generate_report(*report_inputs)
+    assert "-100.00%" not in text and "HARVEST LOSS" not in text
+    for label in ("Total Portfolio Value", "Total Gain/Loss"):
+        assert "not available" in _line(text, label) and "LOSSCO" in _line(text, label)
+    assert "current " not in text.split("ALLOCATION vs TARGET")[1].split("LEGACY")[0]
+
+
+def test_stale_live_quote_is_unavailable(monkeypatch):
+    # SYNTHETIC 10 days old > the 5-day fetch window. No current price.
+    import pandas as pd
+    from unittest.mock import Mock
+    from assethold.portfolio import allocation
+
+    provider = Mock()
+    provider.Ticker.return_value.history.return_value = pd.DataFrame(
+        {"Close": [10]}, index=[pd.Timestamp.today() - pd.Timedelta(days=10)])
+    monkeypatch.setattr(allocation, "yf", provider)
+    assert "SYN" not in allocation.fetch_prices(["SYN"])
+
+
+def test_missing_split_price_has_no_share_count():
+    # SYNTHETIC 100 / unknown is undefined, even for a 100% split.
+    split = reports.new_money_split(100, {"SYN": 1}, {})
+    assert split.allocations == [("SYN", 100, None)]

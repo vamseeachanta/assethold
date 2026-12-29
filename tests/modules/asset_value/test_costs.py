@@ -132,8 +132,9 @@ def test_a_cost_block_in_a_cited_file_needs_a_basis():
 def test_report_gives_net_returns_and_a_number_for_fees_and_tax():
     spec = _spec(COSTS)
     md = report.build_report(spec, projection.project(spec)).markdown
-    assert "| Class | Base | Higher inflation | Policy normalised | Low | High | Price vs anchor (%) | Base net of fees and tax |" in md
-    assert "| gold | -4.980 | -4.980 | -4.980 | -4.980 | -4.980 | +66.667 | -5.455 |" in md
+    assert "| Class | Base | Higher inflation | Policy normalised | Low | High | Price vs anchor (%) | Base gross |" in md
+    # 0.9502002 × 0.995 - 1 = -5.455%, with no tax on a loss.
+    assert "| gold | -5.455 | -5.455 | -5.455 | -5.455 | -5.455 | +66.667 | -4.980 |" in md
     section = md.split("## Good practice for any holder", 1)[1].split("\n## ", 1)[0]
     first = section.splitlines()[[l.startswith("- ") for l in section.splitlines()].index(True)]
     assert "Fees and tax are not modelled here" not in first
@@ -147,3 +148,55 @@ def test_report_without_costs_still_says_they_are_not_modelled():
     md = report.build_report(spec, projection.project(spec)).markdown
     assert "Fees and tax are not modelled here" in md
     assert "Base net of fees and tax" not in md
+
+
+def _contrast():
+    # SYNTHETIC zero inflation. A earns 10%, 5%, 15% gross, B always earns 8%.
+    spec = {"synthetic": True, "classes": {
+        name: {"method": "cash_tbill", "inputs": {
+            "tbill_yield": rate, "expected_inflation": 0, "neutral_real_rate": 0}}
+        for name, rate in [("A", 0.10), ("B", 0.08)]},
+        "scenarios": {"base": {},
+                      "higher_inflation": {"overrides": {"A": {"tbill_yield": 0.05}}},
+                      "policy_normalised": {"overrides": {"A": {"tbill_yield": 0.15}}}},
+        "costs": {"classes": {"A": {"tax_rate_fraction": 0.5}},
+                  "inflation_fraction_per_yr": dict.fromkeys(projection.SCENARIOS, 0)}}
+    return spec, projection.project(spec)
+
+
+def test_net_ranking_and_extremes():
+    # A after 50% tax = 5%, 2.5%, 7.5%. B at 8% leads all three.
+    spec, rows = _contrast()
+    result = report.build_report(spec, rows)
+    assert result.best_by_scenario == dict.fromkeys(projection.SCENARIOS, "B")
+    assert result.lowest == ("A", "higher_inflation")
+    for text in (result.markdown, result.html):
+        assert "net of fees and tax" in text and "base, B (8.000 %/yr)" in text
+        assert "A, 2.500 %/yr" in text
+    spec.pop("costs")
+    gross = report.build_report(spec, projection.project(spec))
+    assert gross.best_by_scenario["base"] == "A" and "gross" in gross.markdown
+
+
+def test_net_chart_bars_and_whiskers(tmp_path, monkeypatch):
+    from matplotlib.figure import Figure
+    from assethold.modules.asset_value.chart import write_chart
+
+    # A bar 10 / 2 = 5, whiskers 5 / 2 to 15 / 2. B stays at 8.
+    _, rows = _contrast()
+    figures = []
+    monkeypatch.setattr(Figure, "savefig", lambda fig, *a, **kw: figures.append(fig))
+    write_chart(rows, tmp_path / "chart.png", source_note="SYNTHETIC")
+    axis = figures[0].axes[0]
+    assert [bar.get_height() for bar in axis.patches] == pytest.approx([5, 8])
+    segment = axis.collections[0].get_segments()[0]
+    assert segment[:, 1] == pytest.approx([2.5, 7.5])
+    assert "net of fees and tax" in axis.get_title().lower()
+
+
+def test_partial_net_results_cannot_rank():
+    # A's 10% gross cannot substitute for its missing 5% net (10 / 2).
+    spec, rows = _contrast()
+    rows[0].pop("net_real_return_pct_per_yr")
+    with pytest.raises(ValueError, match="not available.*net"):
+        report.build_report(spec, rows)

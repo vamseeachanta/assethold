@@ -48,10 +48,11 @@ def test_twr_flat_series_is_zero():
     assert time_weighted_return(r) == pytest.approx(0.0, abs=1e-15)
 
 
-def test_twr_drops_nan():
+def test_twr_refuses_missing_period():
     r = pd.Series([0.10, np.nan, -0.05, 0.20])
-    # NaN dropped -> same as the clean three-period series.
-    assert time_weighted_return(r) == pytest.approx(0.254, abs=1e-12)
+    # 1.10 × unknown × 0.95 × 1.20 cannot establish a linked return.
+    with pytest.raises(ValueError, match="not available"):
+        time_weighted_return(r)
 
 
 def test_twr_empty_raises():

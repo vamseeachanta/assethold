@@ -71,3 +71,53 @@ def test_summary_path_is_recorded_and_can_be_declared(tmp_path):
     result = RiskMetricsWorkflow().router(cfg)
     assert target.is_file()
     assert str(target) in result["outputs"]["risk_metrics"]
+
+
+def test_opening_loss_flags_even_after_rebound(tmp_path):
+    # SYNTHETIC 100 -> 40 -> 68. 40/100 - 1 = -60%, below -50% despite positive mean.
+    cfg = _cfg(tmp_path, {"A": 1.0})
+    (tmp_path / "returns.csv").write_text("A\n-0.6\n0.7\n")
+    RiskMetricsWorkflow().router(cfg)
+    summary = _summary(tmp_path)
+    assert summary["screening_status"] == "FLAG"
+    assert summary["details"]["max_drawdown"] == -0.6
+
+
+def test_missing_risk_input_cannot_pass(tmp_path):
+    # SYNTHETIC 100 -> unknown -> unknown. No peak/trough ratio is available.
+    cfg = _cfg(tmp_path, {"A": 1.0})
+    (tmp_path / "returns.csv").write_text("A\nNaN\n0.7\n")
+    RiskMetricsWorkflow().router(cfg)
+    summary = _summary(tmp_path)
+    assert summary["screening_status"] == "FAIL"
+    assert "not available" in summary["details"]["reasons"][0]
+    assert summary["details"]["max_drawdown"] is None
+
+
+def test_undefined_metric_cannot_pass():
+    from assethold.modules.risk_metrics.risk_metrics import screen
+
+    # A single observation gives n - 1 = 0 degrees of freedom for sample volatility.
+    status, details = screen({"sharpe": float("nan"), "max_drawdown": 0.0})
+    assert status == "FAIL"
+    assert "not available" in details["reasons"][0]
+
+
+def test_missing_weighted_series_is_unavailable(tmp_path):
+    # SYNTHETIC 0.5 × A + 0.5 × missing cannot establish the portfolio return.
+    cfg = _cfg(tmp_path, {"A": 0.5, "missing": 0.5})
+    RiskMetricsWorkflow().router(cfg)
+    summary = _summary(tmp_path)
+    assert summary["screening_status"] == "FAIL"
+    assert "not available" in summary["details"]["reasons"][0]
+    assert "missing" in (tmp_path / "out" / "report.txt").read_text()
+
+
+def test_risk_history_ends_before_requested_date(tmp_path):
+    # SYNTHETIC six daily returns through Jan 6 leave Jan 7 unknown.
+    cfg = _cfg(tmp_path, {"A": 1.0})
+    cfg["risk_metrics"]["as_of"] = "2024-01-07"
+    RiskMetricsWorkflow().router(cfg)
+    summary = _summary(tmp_path)
+    assert summary["screening_status"] == "FAIL"
+    assert "stale" in summary["details"]["reasons"][0]

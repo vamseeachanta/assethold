@@ -70,9 +70,10 @@ def test_screen_fails_when_target_weights_do_not_sum_to_one():
 
 
 def test_screen_fails_when_no_position_is_priced():
+    # No priced capital gives an undefined 0 / 0 weight.
     status, details = screen([], {"AAA": 1.0})
     assert status == "FAIL"
-    assert details["reasons"] == ["no priced position: allocation is empty"]
+    assert details["reasons"] == ["not available: no priced position"]
 
 
 def test_router_writes_pass_summary_and_records_it(tmp_path):
@@ -101,3 +102,27 @@ def test_router_summary_path_can_be_declared(tmp_path):
     result = PortfolioWorkflow().router(cfg)
     assert target.is_file()
     assert str(target) in result["outputs"]["portfolio"]
+
+
+@pytest.mark.parametrize("quote", [{}, {"BBB": 0}, {"BBB": float("nan")}, {"BBB": None}, {"BBB": ""}])
+def test_partial_quotes_cannot_pass(tmp_path, quote):
+    # SYNTHETIC 600 / (600 + 40 × unknown) cannot establish a 100% weight.
+    cfg = _cfg(tmp_path, {"AAA": 1.0}, prices={"AAA": 10, **quote})
+    PortfolioWorkflow().router(cfg)
+    summary = _summary(tmp_path)
+    assert summary["screening_status"] == "FAIL"
+    reason = summary["details"]["reasons"][0]
+    assert "not available" in reason and "BBB" in reason
+    assert summary["details"]["max_abs_drift_pct"] is None
+    csv = (tmp_path / "out" / "allocation.csv").read_text()
+    assert "not available" in csv and "100.0,100.0" not in csv
+
+
+def test_stale_offline_quotes_cannot_pass(tmp_path):
+    # SYNTHETIC 30 days between price and valuation exceeds the 5-day quote window.
+    cfg = _cfg(tmp_path, {"AAA": 0.6, "BBB": 0.4})
+    cfg["portfolio"].update(prices_as_of="2025-01-01", as_of="2025-01-31")
+    PortfolioWorkflow().router(cfg)
+    summary = _summary(tmp_path)
+    assert summary["screening_status"] == "FAIL"
+    assert "stale" in summary["details"]["reasons"][0]

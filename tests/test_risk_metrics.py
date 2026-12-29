@@ -407,3 +407,12 @@ class TestPortfolioRisk:
         weights = {"AAPL": 0.5, "GOOG": 0.5}
         with pytest.raises(KeyError):
             PortfolioRisk(multi_asset_returns, weights).portfolio_returns()
+
+
+def test_undated_opening_peak():
+    # SYNTHETIC 1 -> 0.4 -> 0.68. The peak precedes both observations, loss = 0.4 - 1.
+    returns = pd.Series([-0.6, 0.7], index=["first", "second"])
+    assert max_drawdown(returns) == pytest.approx(-0.6)
+    detail = max_drawdown_with_dates(returns)
+    assert detail.drawdown == pytest.approx(-0.6)
+    assert detail.peak_date is None and detail.trough_date == "first"

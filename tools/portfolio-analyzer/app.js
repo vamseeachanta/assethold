@@ -1,8 +1,8 @@
 // Portfolio Returns Analyzer — render layer (deterministic; no Date.now/random).
 const D = window.__DATA__;
 const GREEN='#1a7f5a', RED='#c0392b', BLUE='#2f6db0', GOLD='#c79a3a', GREY='#9aa3ad';
-const f$ = v => (v<0?'-$':'$') + Math.abs(Math.round(v)).toLocaleString();
-const fp = v => v==null ? '—' : (v>=0?'+':'') + (v*100).toFixed(1) + '%';
+const f$ = v => v==null ? 'not available' : (v<0?'-$':'$') + Math.abs(Math.round(v)).toLocaleString();
+const fp = v => v==null ? 'not available' : (v>=0?'+':'') + (v*100).toFixed(1) + '%';
 const cls = v => v==null ? '' : (v>=0 ? 'pos' : 'neg');
 const dstr = ms => { const d=new Date(ms); return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+'/'+d.getUTCFullYear(); };
 const state = { account: D.order[0] };
@@ -11,15 +11,18 @@ const mk = id => (charts[id] = echarts.init(document.getElementById(id), null, {
 
 function cards(){
   const a = D.accounts[state.account];
-  const beat = a.end_value - a.clone_end;
+  const beat = a.clone_end == null || a.end_value == null ? null : a.end_value - a.clone_end;
+  document.getElementById('issues').textContent = Object.entries(a.issues)
+    .map(([label, reason]) => label.replaceAll('_', ' ') + ' — ' + reason).join(' · ');
   const last = a.years[a.years.length-1];
-  const cashpct = (last && last.cash_pct!=null) ? (last.cash_pct*100).toFixed(0)+'%' : '—';
+  const cashpct = (last && last.cash_pct!=null) ? (last.cash_pct*100).toFixed(0)+'%' : 'not available (missing cash or balance)';
   const rows = [
     ['Current value', f$(a.end_value), 'big'],
     ['Net invested', f$(a.net_contributed), ''],
     ['Lifetime XIRR', fp(a.lifetime_xirr), 'big'],
+    ['Lifetime TWR estimate', fp(a.lifetime_twr), ''],
     ['Cash on sidelines', cashpct, ''],
-    ['vs. benchmark clone', (beat>=0?'+':'')+f$(beat), beat>=0?'pos':'neg'],
+    ['vs. benchmark clone', (beat>0?'+':'')+f$(beat), cls(beat)],
     ['Max drawdown', fp(a.risk.max_drawdown), 'neg'],
   ];
   document.getElementById('cards').innerHTML = rows.map(([l,v,c]) =>
@@ -49,6 +52,7 @@ function youVsBench(){
 
 function waterfall(){
   const a = D.accounts[state.account];
+  if (!a.years.length) { charts.waterfall.clear(); return; }
   let dep=0,wd=0,gain=0; a.years.forEach(y=>{ gain+=y.gain; if(y.net_flow>=0)dep+=y.net_flow; else wd+=y.net_flow; });
   const start=a.years[0].start;
   const steps=[['Start',start],['Deposits',dep],['Withdrawals',wd],['Gains',gain],['End',a.end_value]];
@@ -77,7 +81,7 @@ function returns(){
     grid:{left:48,right:16,top:16,bottom:46}, xAxis:{type:'category',data:a.years.map(y=>y.year)},
     yAxis:{type:'value',axisLabel:{formatter:v=>v+'%'}},
     series:[
-      {name:'TWR (picks)',type:'bar',itemStyle:{color:GREEN},data:a.years.map(y=>+(y.twr*100).toFixed(1))},
+      {name:'TWR estimate',type:'bar',itemStyle:{color:GREEN},data:a.years.map(y=>y.twr==null?null:+(y.twr*100).toFixed(1))},
       {name:'XIRR (your $)',type:'bar',itemStyle:{color:BLUE},data:a.years.map(y=>y.xirr==null?null:+(y.xirr*100).toFixed(1))}
     ]
   });
@@ -116,8 +120,7 @@ function cash(){
 
 function drawdown(){
   const a = D.accounts[state.account];
-  let idx=1, peak=1; const dd=[];
-  a.years.forEach(y=>{ idx*=(1+y.twr); peak=Math.max(peak,idx); dd.push([y.year, +((idx/peak-1)*100).toFixed(1)]); });
+  const dd = a.years.map(y => [y.year, y.drawdown == null ? null : +(y.drawdown*100).toFixed(1)]);
   charts.drawdown.setOption({
     tooltip:{trigger:'axis',valueFormatter:v=>v+'%'},
     grid:{left:48,right:16,top:16,bottom:28}, xAxis:{type:'category',data:dd.map(x=>x[0])},

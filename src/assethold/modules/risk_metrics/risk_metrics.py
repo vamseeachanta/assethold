@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pandas as pd
@@ -30,6 +31,13 @@ def screen(metrics: dict, screening: dict | None = None) -> tuple[str, dict]:
     screening = screening or {}
     min_sharpe = float(screening.get("min_sharpe", DEFAULT_MIN_SHARPE))
     max_dd = float(screening.get("max_drawdown", DEFAULT_MAX_DRAWDOWN))
+    missing = [key for key in ("sharpe", "max_drawdown")
+               if metrics.get(key) is None or not math.isfinite(metrics[key])]
+    if missing:
+        return "FAIL", {
+            **{key: None if key in missing else metrics[key] for key in ("sharpe", "max_drawdown")},
+            "reasons": [f"not available: missing or undefined {key}" for key in missing],
+        }
     reasons = []
     if metrics["sharpe"] < min_sharpe:
         reasons.append(f"sharpe below {min_sharpe}")
@@ -52,24 +60,39 @@ class RiskMetricsWorkflow:
         outputs = settings["outputs"]
         date_column = settings.get("date_column", "date")
 
-        returns = pd.read_csv(settings["returns_csv"])
-        if date_column in returns.columns:
-            returns[date_column] = pd.to_datetime(returns[date_column])
-            returns = returns.set_index(date_column)
-
         weights = {
             symbol: float(weight)
             for symbol, weight in settings["weights"].items()
         }
-        risk = PortfolioRisk(returns[list(weights.keys())], weights)
         risk_free_rate = float(settings.get("risk_free_rate", 0.04))
 
-        metrics = risk.compute(risk_free_rate)
+        try:
+            returns = pd.read_csv(settings["returns_csv"])
+            if date_column in returns.columns:
+                returns = returns.set_index(pd.to_datetime(returns[date_column]))
+            if settings.get("as_of") is not None:
+                as_of = pd.Timestamp(settings["as_of"])
+                if not isinstance(returns.index, pd.DatetimeIndex) or as_of not in returns.index:
+                    raise ValueError("missing or stale returns on the requested date")
+                returns = returns.loc[returns.index <= as_of]
+            missing = sorted(set(weights) - set(returns.columns))
+            if missing:
+                raise ValueError(f"missing returns for {', '.join(missing)}")
+            risk = PortfolioRisk(returns[list(weights)], weights)
+            metrics = risk.compute(risk_free_rate)
+            report = risk.report(risk_free_rate)
+        except (ValueError, FileNotFoundError) as exc:
+            report = "missing returns file" if isinstance(exc, FileNotFoundError) else str(exc)
+            if not report.startswith("not available"):
+                report = f"not available: {report}"
+            metrics = {"sharpe": None, "max_drawdown": None, "reason": report}
         metrics_file = output_path(outputs["metrics_csv"])
-        report_file = write_text(outputs["report_txt"], risk.report(risk_free_rate))
+        report_file = write_text(outputs["report_txt"], report)
         pd.DataFrame([metrics]).to_csv(metrics_file, index=False, lineterminator="\n")
 
         status, details = screen(metrics, settings.get("screening"))
+        if "reason" in metrics:
+            details["reasons"] = [metrics["reason"]]
         summary_path = outputs.get("summary_json") or str(
             Path(outputs["metrics_csv"]).parent / "summary.json"
         )

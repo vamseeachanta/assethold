@@ -20,11 +20,11 @@ Use your own data: copy `config.example.yaml` to `config.yaml`, edit it, run
 `python analyze.py config.yaml`.
 
 ## What you get
-- **You vs. the index** — your value vs. the *same dated deposits* put into the
-  benchmark (the fair comparison for irregular contributions), + working-capital
+- **You vs. the index** — your value vs. the same opening capital and subsequent
+  cash flows in the benchmark, + working-capital
   step and deposit/withdrawal markers.
 - **Money-flow waterfall** — start → +deposits → −withdrawals → +gains → end.
-- **Returns by year** — TWR (how the picks did) vs. XIRR (what your dollars earned).
+- **Returns by year** — estimated time-weighted return and annual money-weighted return.
 - **New money vs. appreciation**, **cash on sidelines**, **drawdown**.
 - Account toggle (each account + combined). Self-contained ECharts (vendored).
 
@@ -48,7 +48,8 @@ sha256sum dashboard.html
 # compare against expected_output.sha256 (must match exactly)
 ```
 
-Requirements: Python 3.8+, PyYAML. (Float math, `json` output, and `round()` are
+Run from this checkout with Python 3.8+ and PyYAML. The dashboard imports
+`src/assethold/returns.py` directly. (Float math, `json` output, and `round()` are
 stable across these; the vendored `echarts.min.js` is byte-pinned.)
 
 ## Files
@@ -81,3 +82,20 @@ you only supply values, cash, and dated flows.
 
 > Mode B (auto-parse raw broker transaction/statement exports, plus a per-stock
 > drilldown) is the planned extension — see issue #67.
+
+## Calculation basis
+
+The first balance includes any transactions on that date. Only subsequent
+flows through the final valuation count. Each benchmark transaction uses the
+latest available close on or before its date. The frozen monthly file must
+cover the last completed calendar month, including the valuation month on
+its final day. A close up to three days before month-end allows for closures. Missing or stale prices suppress the comparison.
+
+XIRR uses actual days over 365. Without valuations at each cash flow, annual
+time-weighted returns are Modified Dietz estimates. Lifetime TWR links them
+geometrically. Combined results require matching valuation dates, with the
+last balance dated `portfolio.as_of`. Undefined results show the reason.
+
+## Continual improvement
+
+- Support valuations at every external cash flow for exact time-weighted returns.
