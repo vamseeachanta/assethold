@@ -78,10 +78,13 @@ accounts:
 ```
 
 The engine derives each year's investment gain as `end − start − net_flow`.
-Use finite numbers for balances and signed flows, and positive prices for
-quotes. The opening balance must be nonnegative. Use calendar dates for
-valuations and flows. For `portfolio.as_of`, a quoted or unquoted ISO
-timestamp uses the calendar date as written.
+Give each account a nonblank text ID. Use finite real numbers for balances
+and signed flows, and positive prices for quotes. The opening balance must
+be nonnegative. Use calendar dates without times for valuations, cash and
+flows. For `portfolio.as_of`, a quoted or unquoted ISO timestamp uses the
+calendar date as written. Cash figures require an explicit `cash` entry for
+the year. The combined view has no cash schedule, so its cash share is
+unavailable.
 
 > Mode B (auto-parse raw broker transaction/statement exports, plus a per-stock
 > drilldown) is the planned extension — see issue #67.
@@ -90,9 +93,11 @@ timestamp uses the calendar date as written.
 
 The first balance includes transactions on that date. The benchmark nets
 subsequent flows by date through the final valuation. It trades each net
-amount at the latest close on or before that date. Exact fractions of the
-decimal amounts and prices keep a full withdrawal at zero. A withdrawal
-above the available value makes the comparison unavailable.
+amount at the latest close on or before that date. The benchmark adds the
+members' opening balances as exact fractions of their decimal amounts and
+uses the same arithmetic for flows and prices. A full withdrawal leaves
+zero even in the combined view. A withdrawal above the available value
+makes the comparison unavailable.
 
 The frozen monthly file must cover the last completed calendar month,
 including the valuation month on its final day. A close up to three days

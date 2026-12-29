@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import date, datetime
+from types import EllipsisType
 from typing import Optional
 
 import pandas as pd
@@ -49,8 +50,9 @@ class NewMoneySplit:
 
 
 def valid_price(price: float | None) -> bool:
+    """Accept only a positive, finite real scalar as a market price."""
     try:
-        require_price(price)
+        require_price(amount(price, "market price"))
     except ValueError:
         return False
     return True
@@ -104,49 +106,59 @@ def fetch_prices(symbols: list[str]) -> dict[str, float]:
 def compute_allocation(
     positions: dict[str, Position],
     target_allocation: dict[str, float],
-    prices: Optional[dict[str, float]] = None,
+    prices: dict[str, float] | EllipsisType = ...,
     trim_threshold_pct: float = 5.0,
-    *,
-    price_issue: str | None = None,
 ) -> list[AllocationRow]:
-    """Compare current portfolio allocation to targets.
+    """Compare positions to targets using dictionaries keyed by nonblank symbols.
 
     Args:
-        positions: Current positions keyed by symbol.
-        target_allocation: Target weights from config (symbol -> fraction).
-        prices: Current prices (symbol -> price).  If None, fetches live.
-        trim_threshold_pct: Flag positions this many pct points over target.
-        price_issue: Reason the supplied price snapshot is unusable.
+        positions: Positions with finite real share counts.
+        target_allocation: Finite real target weights as fractions.
+        prices: Positive finite real prices. Omit to fetch live quotes.
+            A missing or invalid holding price makes all weights unavailable.
+        trim_threshold_pct: Finite nonnegative tolerance in percentage points.
 
     Returns:
         List of AllocationRow sorted by delta (most over-weight first).
     """
-    # Only consider symbols that are in either positions or targets.
-    all_symbols = sorted(
-        set(positions.keys()) | set(target_allocation.keys()) - {"CASH"}
-    )
+    for mapping in (positions, target_allocation, {} if prices is ... else prices):
+        if not isinstance(mapping, dict) or any(
+            not isinstance(sym, str) or not sym.strip() for sym in mapping
+        ):
+            raise ValueError("not available: expected a dictionary keyed by symbol")
+    if any(not isinstance(pos, Position) for pos in positions.values()):
+        raise ValueError("not available: invalid position")
+    shares_by_symbol = {
+        sym: amount(pos.shares, "shares") for sym, pos in positions.items()
+    }
+    targets = {
+        sym: amount(w, "target weight") for sym, w in target_allocation.items()
+    }
+    trim_threshold_pct = amount(trim_threshold_pct, "trim threshold")
+    if trim_threshold_pct < 0:
+        raise ValueError("not available: negative trim threshold")
 
-    if prices is None:
+    # Only consider symbols that are in either positions or targets.
+    all_symbols = sorted(positions.keys() | (targets.keys() - {"CASH"}))
+
+    if prices is ...:
         prices = fetch_prices(all_symbols)
 
     rows = []
     missing = []
     for sym in all_symbols:
-        pos = positions.get(sym)
-        shares = pos.shares if pos else 0.0
+        shares = shares_by_symbol.get(sym, 0.0)
         price = 1.0 if sym == "CASH" else prices.get(sym)
-        if not valid_price(price):
-            price = None
-            if shares:
-                missing.append(sym)
+        price = float(price) if price is not None and valid_price(price) else None
+        if price is None and shares:
+            missing.append(sym)
         rows.append((sym, shares, price))
 
-    if missing and not price_issue:
+    if missing:
         price_issue = "missing, invalid or stale quote for " + ", ".join(missing)
-    if price_issue:
         # Even a priced holding has no known weight without the denominator.
         return [
-            AllocationRow(sym, shares, None, None, None, target_allocation.get(sym, 0.0) * 100,
+            AllocationRow(sym, shares, None, None, None, targets.get(sym, 0.0) * 100,
                           None, f"not available: {price_issue}")
             for sym, shares, _ in rows
         ]
@@ -159,7 +171,7 @@ def compute_allocation(
     for sym, shares, price in rows:
         mv = shares * price if price is not None else 0.0
         current_pct = (mv / total_value) * 100
-        target_pct = target_allocation.get(sym, 0.0) * 100
+        target_pct = targets.get(sym, 0.0) * 100
         delta = current_pct - target_pct
 
         if delta > trim_threshold_pct:

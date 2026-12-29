@@ -22,9 +22,12 @@ from assethold.returns import amount, modified_dietz, time_weighted_return, xirr
 
 
 def to_date(value):
-    if isinstance(value, datetime):
-        return value.date()
-    return value if isinstance(value, date) else date.fromisoformat(str(value))
+    """Accept a calendar date or ISO date string without a time component."""
+    if type(value) is date:
+        return value
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    raise ValueError("not available: invalid calendar date")
 
 
 def ms(day):
@@ -40,7 +43,7 @@ if isinstance(as_of, str) and as_of[10:11] in ("T", " "):
     as_of = datetime.fromisoformat(as_of)
 if not isinstance(as_of, (date, str)):
     raise ValueError("not available: invalid report date")
-AS_OF = to_date(as_of)
+AS_OF = to_date(as_of.date() if isinstance(as_of, datetime) else as_of)
 BENCH = CFG["benchmark"]["primary"]
 try:
     with (HERE / "benchmark_prices.json").open(encoding="utf-8") as file:
@@ -77,7 +80,9 @@ def benchmark_curve(start, end, opening, flows):
     """
     if type(start) is not date or type(end) is not date or start >= end:
         raise ValueError("not available: invalid benchmark interval")
-    capital = Fraction(str(amount(opening, "opening balance")))
+    validated = amount(opening, "opening balance")
+    # A combined opening is already exact. A float round trip can lose cents.
+    capital = opening if isinstance(opening, Fraction) else Fraction(str(validated))
     if capital < 0:
         raise ValueError("not available: negative opening balance")
     # Use the decimal amounts and closes as exact ratios. Rounding each trade
@@ -112,16 +117,30 @@ def benchmark_curve(start, end, opening, flows):
 
 
 def read_account(acc):
-    balances = {to_date(k): amount(v, "year-end value")
-                for k, v in (acc.get("year_end") or {}).items() if to_date(k) <= AS_OF}
+    """Read a member's dated year-end mapping and optional list of signed flows.
+
+    Dates are calendar dates or ISO date strings. Amounts must be finite reals.
+    """
+    if not isinstance(acc, dict) or not isinstance(acc.get("year_end"), dict):
+        raise ValueError("not available: missing or invalid year-end values")
+    balances = {}
+    for key, value in acc["year_end"].items():
+        day = to_date(key)
+        if day <= AS_OF:
+            balances[day] = amount(value, "year-end value")
     dates = sorted(balances)
     if not dates or dates[-1] != AS_OF:
         raise ValueError("not available: missing or stale valuation at the report date")
     if len(dates) < 2 or any(b.year != a.year + 1 for a, b in zip(dates, dates[1:])):
         raise ValueError("not available: missing opening or intermediate year-end value")
     flows = []
-    for flow in acc.get("external_flows") or []:
-        day = to_date(flow["date"])
+    external = acc.get("external_flows", [])
+    if not isinstance(external, list):
+        raise ValueError("not available: expected a list of cash flows")
+    for flow in external:
+        if not isinstance(flow, dict):
+            raise ValueError("not available: invalid cash flow")
+        day = to_date(flow.get("date"))
         if dates[0] < day <= dates[-1]:
             flows.append((day, amount(flow.get("amount"), "cash flow")))
     return balances, sorted(flows)
@@ -140,7 +159,14 @@ def rounded(value):
 
 
 def build_account(acc):
-    """The combined account uses exactly the same calculation as a single one."""
+    """Build a named account or a nonempty list of members with matching dates.
+
+    Each member follows read_account. Optional cash maps calendar dates to
+    finite real balances. Invalid cash affects only the cash figures.
+    """
+    if (not isinstance(acc, dict) or not isinstance(acc.get("id"), str)
+            or not acc["id"].strip() or not isinstance(acc.get("type", ""), str)):
+        raise ValueError("not available: invalid account or identifier")
     issues = {}
     daily = {"clone": [], "working_capital": [], "events": [], "actual": []}
     risk = {"max_drawdown": None, "vol_annual": None}
@@ -149,18 +175,30 @@ def build_account(acc):
               "net_contributed": None, "clone_end": None, "end_value": None,
               "daily": daily, "issues": issues}
     try:
-        accounts = [read_account(a) for a in acc.get("members", [acc])]
+        members = acc.get("members", [acc])
+        if not isinstance(members, list):
+            raise ValueError("not available: expected a list of accounts")
+        accounts = [read_account(a) for a in members]
         if not accounts or any(b.keys() != accounts[0][0].keys() for b, _ in accounts):
             raise ValueError("not available: combined valuations need matching dates")
         dates = sorted(accounts[0][0])
-        balances = {d: math.fsum(b[d] for b, _ in accounts) for d in dates}
+        # Sum the same decimal amounts used to settle the benchmark flows.
+        totals = {d: sum(Fraction(str(b[d])) for b, _ in accounts) for d in dates}
+        balances = {d: amount(total, "account balance") for d, total in totals.items()}
         flows = sorted(flow for _, account_flows in accounts for flow in account_flows)
     except (ValueError, KeyError) as exc:
         reason = str(exc)
         issues["end_value"] = reason if reason.startswith("not available") else "not available: invalid account date"
         return result
 
-    cash = {to_date(k): v for k, v in (acc.get("cash") or {}).items()}
+    cash = acc.get("cash", {})
+    try:
+        if not isinstance(cash, dict):
+            raise ValueError
+        cash = {to_date(k): v for k, v in cash.items()}
+    except ValueError:
+        issues["cash"] = "not available: invalid dated cash balances"
+        cash = {}
     returns = []
     wealth = peak = 1.0
     drawdowns = []
@@ -203,14 +241,14 @@ def build_account(acc):
     cf = [(first, -opening)] + [(d, -a) for d, a in flows] + [(last, closing)]
     result["lifetime_xirr"] = rounded(measure(issues, "lifetime_xirr", xirr, cf))
     result["end_value"] = round(closing, 2)
-    capital = opening
+    capital = totals[first]
     for day, value in flows:
-        capital += value
+        capital += Fraction(str(value))
         daily["events"].append({"t": ms(day), "amt": round(value, 2),
-                                "cum": round(capital, 2), "type": "in" if value >= 0 else "out"})
-    result["net_contributed"] = round(capital, 2)
+                                "cum": float(round(capital, 2)), "type": "in" if value >= 0 else "out"})
+    result["net_contributed"] = float(round(capital, 2))
     daily["actual"] = [[ms(d), round(balances[d], 2)] for d in dates]
-    clone = measure(issues, "clone_end", benchmark_curve, first, last, opening, flows)
+    clone = measure(issues, "clone_end", benchmark_curve, first, last, totals[first], flows)
     if clone is not None:
         daily["clone"], daily["working_capital"] = clone
         result["clone_end"] = daily["clone"][-1][1]

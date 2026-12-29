@@ -88,6 +88,70 @@ def test_benchmark_exact_close_out_and_overdraft(tmp_path, monkeypatch):
             assert "withdrawal exceeds" in account["issues"]["clone_end"]
 
 
+def test_combined_benchmark_exact_close_out_and_overdraft(tmp_path, monkeypatch):
+    # Both members sell at the opening quote. 154,434 + 6,395,546 = 6,549,980 cents.
+    day = "2021-01-19"
+    prices = {START: 269.4147, END: 269.4147}
+    other = {"id": "other", "year_end": {START: 63955.46, END: 0},
+             "external_flows": [{"date": day, "amount": -63955.46}]}
+    flows = [{"date": day, "amount": -1544.34}]
+    data = dashboard(tmp_path, monkeypatch, {START: 1544.34, END: 0},
+                     prices, flows, others=[other])
+    accounts = data["ACC"]
+    assert accounts["test"]["clone_end"] == accounts["other"]["clone_end"] == 0.0
+    combined = accounts["combined"]
+    assert combined["clone_end"] == 0.0
+    assert "clone_end" not in combined["issues"]
+    assert [v for _, v in combined["daily"]["working_capital"]] == [65499.80, 0.0]
+
+    flows[0]["amount"] = -1544.35
+    combined = dashboard(tmp_path, monkeypatch, {START: 1544.34, END: 0},
+                         prices, flows, others=[other])["ACC"]["combined"]
+    assert combined["clone_end"] is None
+    assert "withdrawal exceeds" in combined["issues"]["clone_end"]
+
+
+def test_combined_opening_preserves_a_cent_beyond_float_precision(tmp_path, monkeypatch):
+    # At 10**15, adjacent floats are 0.125 apart. Their sum would lose the cent.
+    day = "2021-01-19"
+    other = {"id": "other", "year_end": {START: 0.01, END: 0},
+             "external_flows": [{"date": day, "amount": -0.01}]}
+    large = 10**15
+    data = dashboard(tmp_path, monkeypatch, {START: large, END: 0},
+                     {START: 10, END: 10}, [{"date": day, "amount": -large}],
+                     others=[other])
+    combined = data["ACC"]["combined"]
+    assert combined["clone_end"] == 0.0
+    assert combined["net_contributed"] == combined["daily"]["events"][-1]["cum"] == 0.0
+
+
+def test_combined_account_validates_member_inputs(tmp_path, monkeypatch):
+    data = dashboard(tmp_path, monkeypatch, {START: 0, END: 0}, {START: 10, END: 15})
+    build = data["build_account"]
+    day = date(2021, 1, 5)
+    member = {"id": "a", "year_end": {START: np.int32(10), END: np.int32(30)},
+              "external_flows": [{"date": day, "amount": np.int32(10)}]}
+    other = {"id": "b", "year_end": {START: 0, END: 0}}
+    group = {"id": "combined", "members": [member, other]}
+    assert build(group)["clone_end"] == 30  # (10 + 10) / 10 × 15
+    for bad in (True, np.bool_(False), np.ma.masked, np.nan, np.inf, None,
+                timedelta(days=1), np.timedelta64(1, "ns"), datetime(2021, 1, 5),
+                np.datetime64("2021-01-05"), 1j, np.complex128(1), "bad"):
+        for changes in ({"year_end": {START: bad, END: 30}},
+                        {"year_end": {START: 10, END: bad}},
+                        {"external_flows": [{"date": day, "amount": bad}]},
+                        {"external_flows": [{"date": bad, "amount": 10}]},
+                        {"external_flows": bad}, {"year_end": bad}):
+            invalid = {**group, "members": [other, {**member, **changes}]}
+            result = build(invalid)
+            assert result["clone_end"] is result["end_value"] is None
+            assert "not available" in result["issues"]["end_value"]
+        assert build({**group, "members": bad})["end_value"] is None
+        assert "2021 cash" in build({**member, "cash": {END: bad}})["issues"]
+        with pytest.raises(ValueError, match="not available"):
+            build(bad)
+
+
 def test_benchmark_validates_dates_capital_flows_and_quotes(tmp_path, monkeypatch):
     data = dashboard(tmp_path, monkeypatch, {START: 0, END: 0}, {START: 10, END: 15})
     curve = data["benchmark_curve"]

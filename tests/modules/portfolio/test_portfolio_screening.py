@@ -4,7 +4,9 @@ Synthetic positions and prices; no real holdings.
 """
 
 import json
+from datetime import date, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from assethold.modules.portfolio.portfolio import PortfolioWorkflow, screen
@@ -130,3 +132,36 @@ def test_stale_offline_quotes_cannot_pass(tmp_path):
     summary = _summary(tmp_path)
     assert summary["screening_status"] == "FAIL"
     assert "stale" in summary["details"]["reasons"][0]
+
+
+def test_allocation_uses_validated_positions_targets_and_quotes(monkeypatch):
+    from assethold.portfolio import allocation
+    from assethold.portfolio.ledger import Position
+
+    # SYNTHETIC two shares at 10 make up the entire 20 portfolio.
+    position = Position("AAA", np.int32(2), 10, 20, 0, 1, 0, None, None)
+    positions = {"AAA": position}
+    targets = {"AAA": np.int32(1)}
+    prices = {"AAA": np.int32(10)}
+    monkeypatch.setattr(allocation, "fetch_prices", lambda symbols: prices)
+    compute = allocation.compute_allocation
+    row, = compute(positions, targets, trim_threshold_pct=np.int32(5))
+    assert (row.market_value, row.current_pct, row.signal) == (20, 100, "hold")
+
+    for bad in (True, np.bool_(False), np.ma.masked, np.nan, np.inf, None,
+                timedelta(days=1), np.timedelta64(1, "ns"), date(2021, 1, 5),
+                datetime(2021, 1, 5), np.datetime64("2021-01-05"),
+                1j, np.complex128(1), "bad"):
+        rows = compute(positions, targets, {"AAA": bad})
+        assert rows[0].current_pct is None and screen(rows, targets)[0] == "FAIL"
+        assert "AAA" in rows[0].signal
+        for args in ((bad, targets, prices), (positions, bad, prices),
+                     (positions, targets, bad), (positions, targets, prices, bad),
+                     ({"AAA": bad}, targets, prices),
+                     (positions, {"AAA": bad}, prices)):
+            with pytest.raises(ValueError, match="not available"):
+                compute(*args)
+        position.shares = bad
+        with pytest.raises(ValueError, match="not available"):
+            compute(positions, targets, prices)
+        position.shares = np.int32(2)
