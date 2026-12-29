@@ -1,3 +1,4 @@
+import math
 import os
 import numpy as np
 import yaml
@@ -25,8 +26,47 @@ class MultiFamily:
 
         return config
 
-    def add_missing_inputs(self, config):
-        config = self.add_Purchase_Price(config)
+    @staticmethod
+    def _check_inputs(value, path="project"):
+        """Reject explicitly stale inputs and non-finite YAML numbers before arithmetic."""
+        if isinstance(value, dict):
+            if value.get("stale"):
+                raise ValueError(f"stale input at {path}")
+            for key, item in value.items():
+                MultiFamily._check_inputs(item, f"{path}.{key}")
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                MultiFamily._check_inputs(item, f"{path}[{index}]")
+        elif isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"non-finite input at {path}")
+
+    def add_missing_inputs(self, config, *, noi_growth_change=0):
+        for project in config['projects']:
+            self._check_inputs(project)
+            years = project['hold_years']
+            if type(years) is not int or years < 1:
+                raise ValueError("hold_years must be a positive integer")
+            # A previous run's lists would bypass calculation or get appended
+            # to. Only NOI may be supplied as an explicit input schedule.
+            derived = ('GPR', 'other_income', 'expenses', 'renovation_costs')
+            if (any(project[key] for key in derived)
+                    or project['property_management_fee']['amount']
+                    or any(project['cash_flow'].values())):
+                raise ValueError("stale project or derived fields supplied, use raw inputs")
+            loan = project['finance']['loan']
+            for field in ('Amount', 'Amortization', 'r', 'loan_fee_percent'):
+                if loan.get(field) is None:
+                    raise ValueError(f"missing loan {field}")
+            if loan['Amount'] <= 0 or loan['Amortization'] <= 0:
+                raise ValueError("loan Amount and Amortization must be positive")
+            if (loan.get('annual_loan_payment') is not None
+                    and loan['annual_loan_payment'] != self._annual_payment(loan)):
+                raise ValueError("stale annual_loan_payment disagrees with loan terms")
+            if project['entry']['closing_cost']['amount'] is None:
+                raise ValueError("missing entry closing_cost amount")
+            if project['exit']['Cap_Rate'] is None or project['exit']['Cap_Rate'] <= 0:
+                raise ValueError("exit Cap_Rate must be positive")
+
         config = self.add_average_rent_per_unit(config)
         config = self.add_GPR(config)
         config = self.add_other_income(config)
@@ -34,6 +74,10 @@ class MultiFamily:
         config = self.add_vacancy(config)
         config = self.add_property_management(config)
         config = self.add_NOI(config)
+        config = self.add_Purchase_Price(config)
+        if noi_growth_change:
+            for project in config['projects']:
+                self._stress_implied_growth(project['NOI']['amount'], noi_growth_change)
         config = self.add_acquisition_and_disposition_fees(config)
         config = self.add_asset_management(config)
         config = self.add_renovation_costs(config)
@@ -232,34 +276,57 @@ class MultiFamily:
         return config
 
     def add_NOI(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
+        for project in config['projects']:
+            entry = project['entry']
+            cap = entry.get('Cap_Rate')
+            price = entry.get('Purchase_Price')
+            noi = project['NOI']
+            amounts = noi['amount']
+            years = project['hold_years']
+            if cap is not None and (not math.isfinite(cap) or cap <= 0):
+                raise ValueError("entry Cap_Rate must be positive")
+            if len(amounts) not in (0, 1, years + 1) or any(
+                    v is None or not math.isfinite(v) for v in amounts):
+                raise ValueError("stale or incomplete NOI schedule for hold_years")
+            if len(amounts) == years + 1 and amounts:
+                continue
+            if amounts:
+                initial = amounts[0]
+            elif price is not None and cap is not None:
+                initial = price * cap / 100
+            else:
+                # Without a price, the cap can value the operating NOI but
+                # cannot establish that NOI itself.
+                operating = [
+                    round(sum(items), 0) for items in zip(
+                        project['GPR'], project['other_income'],
+                        project['vacancy']['amount'], project['expenses'],
+                        project['property_management_fee']['amount'])
+                ]
+                if cap is None or noi.get('growth_rate') is None:
+                    amounts.extend(operating)
+                    continue
+                initial = operating[0]
 
-            if len(project['NOI']['amount']) == 0:
-                if project['entry']['Cap_Rate'] is None:
-                    GPR = project['GPR']
-                    other_income = project['other_income']
-                    vacancy_amount = project['vacancy']['amount']
-                    expenses = project['expenses']
-                    property_management = project['property_management_fee'][
-                        'amount']
-                    for years in range(0, project['hold_years'] + 1):
-                        noi_year = GPR[years] + other_income[
-                            years] + vacancy_amount[years] + expenses[
-                                years] + property_management[years]
-                        project['NOI']['amount'].append(round(noi_year, 0))
-
-                else:
-                    noi_year = project['entry']['Purchase_Price'] * project[
-                        'entry']['Cap_Rate'] / 100
-
-                    project['NOI']['amount'].append(round(noi_year, 2))
-                    for years in range(0, project['hold_years']):
-                        noi_year = noi_year * (
-                            1 + project['NOI']['growth_rate'] / 100)
-                        project['NOI']['amount'].append(round(noi_year, 2))
-
+            rate = noi.get('growth_rate')
+            if rate is None or not math.isfinite(rate):
+                raise ValueError("NOI growth_rate required to project entry NOI")
+            amounts[:] = [round(initial * (1 + rate / 100) ** year, 2)
+                          for year in range(years + 1)]
         return config
+
+    @staticmethod
+    def _stress_implied_growth(amounts, change):
+        """Scale each implied annual NOI growth rate, keeping entry NOI fixed."""
+        stressed = [amounts[0]]
+        for previous, current in zip(amounts, amounts[1:]):
+            if previous <= 0:
+                raise ValueError("NOI growth is undefined for nonpositive prior NOI")
+            growth = current / previous - 1
+            stressed.append(round(stressed[-1] * (1 + growth * (1 + change / 100)), 2))
+        if stressed == amounts:
+            raise ValueError("NOI growth shock leaves the schedule unchanged")
+        amounts[:] = stressed
 
     def add_renovation_costs(self, config):
         for proj_num in range(0, len(config['projects'])):
@@ -270,19 +337,22 @@ class MultiFamily:
 
             cost_percentage_array = project['entry']['renovation_costs'][
                 'yearly_percent']
+            if renovation_costs_amount and not math.isclose(
+                    sum(cost_percentage_array[:project['hold_years']]), 100):
+                raise ValueError("renovation yearly_percent must total 100 during the hold")
             cost_percentage_array = cost_percentage_array + [0] * (
-                project['hold_years'] + 1 - len(cost_percentage_array))
+                project['hold_years'] - len(cost_percentage_array))
 
             fee_percentage_array = project['entry']['renovation_costs'][
                 'construction_management_fee']['yearly_percent']
             fee_percentage_array = fee_percentage_array + [0] * (
-                project['hold_years'] + 1 - len(fee_percentage_array))
+                project['hold_years'] - len(fee_percentage_array))
 
             if len(project['renovation_costs']) == 0:
                 project['renovation_costs'] = [
                     renovation_costs_amount * cost_percentage_array[years] *
                     (1 + fee_percentage_array[years] / 100) / 100
-                    for years in range(0, 10)
+                    for years in range(project['hold_years'])
                 ]
 
         return config
@@ -293,167 +363,59 @@ class MultiFamily:
             equity = project['finance']['equity']
             leveraged_cash_flow = project['cash_flow']['leveraged_cash_flow']
 
-            gp_equity_percent = equity['general_partner']['equity_percent']
-            if len(equity['general_partner']['equity_contributions']
-                  ) == 0 and gp_equity_percent is not None:
-                gp_equity_amount = leveraged_cash_flow[0] * equity[
-                    'general_partner']['equity_percent'] / 100
-                equity['general_partner']['equity_contributions'].append(
-                    gp_equity_amount)
-                equity['general_partner'][
-                    'equity_contributions'] = equity['general_partner'][
-                        'equity_contributions'] + [0] * project['hold_years']
+            if len(leveraged_cash_flow) != project['hold_years'] + 1:
+                raise ValueError("stale cash flow schedule for hold_years")
+            gp = equity['general_partner']
+            lp = equity['limited_partner']
+            gp_pct = gp['equity_percent']
+            if not 0 < gp_pct < 100 or lp.get('equity_percent') not in (None, 100 - gp_pct):
+                raise ValueError("positive partner equity percentages must sum to 100")
+            lp['equity_percent'] = 100 - gp_pct
+            pref = equity['preferred_return_percent']
+            default = [dict(equity_percent_of_lp=100, preferred_return_percent=pref)]
+            classes = default
+            if 'share_classes' in lp:
+                classes = self._validated_share_classes(lp['share_classes'])
 
-            lp_equity_percent = equity['limited_partner']['equity_percent']
-            if len(equity['limited_partner']
-                   ['equity_contributions']) == 0 and lp_equity_percent is None:
-                lp_equity_percent = 100 - gp_equity_percent
-                equity['limited_partner']['equity_percent'] = lp_equity_percent
-                lp_equity_amount = leveraged_cash_flow[0] - gp_equity_amount
-                equity['limited_partner']['equity_contributions'].append(
-                    lp_equity_amount)
-                equity['limited_partner'][
-                    'equity_contributions'] = equity['limited_partner'][
-                        'equity_contributions'] + [0] * project['hold_years']
+            # Split once at cent precision. The LP gets the rounding remainder.
+            gp_cash = [round(cash * gp_pct / 100, 2) for cash in leveraged_cash_flow]
+            lp_cash = [round(cash - share, 2)
+                       for cash, share in zip(leveraged_cash_flow, gp_cash)]
+            lp_classes = self._accrue_share_classes(classes, lp_cash)
+            for partner, accounts in ((gp, self._accrue_share_classes(default, gp_cash)),
+                                      (lp, lp_classes)):
+                for key in ('contributions', 'preferred_interest',
+                            'distributions', 'beginning_balance'):
+                    partner['equity_contributions' if key == 'contributions' else key] = [
+                        round(sum(items), 2) for items in zip(*(a[key] for a in accounts))
+                    ]
+                partner['cash_flow'] = [partner['equity_contributions'][0]]
 
-            preferred_return_percent = equity['preferred_return_percent']
-            lp_preferred_interest = []
-            lp_distributions = []
-            lp_beginning_balance = [
-                -equity['limited_partner']['equity_contributions'][0]
-            ]
-
-            for years in range(0, 10):
-                lp_preferred_interest_item = lp_beginning_balance[
-                    years] * preferred_return_percent / 100
-                lp_preferred_interest.append(
-                    round(lp_preferred_interest_item, 2))
-                lp_leveraged_cash_flow_portion = leveraged_cash_flow[
-                    years + 1] * lp_equity_percent / 100
-
-                lp_distribution_item = 0
-                if lp_leveraged_cash_flow_portion > 0:
-                    if (lp_beginning_balance[years] + lp_preferred_interest_item
-                       ) < lp_leveraged_cash_flow_portion:
-                        lp_distribution_item = lp_beginning_balance[
-                            years] + lp_preferred_interest_item
-                    else:
-                        lp_distribution_item = lp_leveraged_cash_flow_portion
-                lp_distributions.append(round(lp_distribution_item, 2))
-
-                lp_beginning_balance_item = lp_beginning_balance[
-                    years] + lp_preferred_interest_item - lp_distribution_item
-                lp_beginning_balance.append(round(lp_beginning_balance_item, 2))
-
-            share_classes = None
-            if 'share_classes' in equity['limited_partner']:
-                share_classes = self._accrue_share_classes(
-                    self._validated_share_classes(
-                        equity['limited_partner']['share_classes']),
-                    equity['limited_partner']['equity_contributions'][0],
-                    [leveraged_cash_flow[years + 1] * lp_equity_percent / 100
-                     for years in range(0, 10)])
-                # The LP totals are the sums over the classes.
-                for key in ('preferred_interest', 'distributions',
-                            'beginning_balance'):
-                    totals = [round(sum(values), 2) for values in zip(
-                        *(item[key] for item in share_classes))]
-                    if key == 'preferred_interest':
-                        lp_preferred_interest = totals
-                    elif key == 'distributions':
-                        lp_distributions = totals
-                    else:
-                        lp_beginning_balance = totals
-
-            equity['limited_partner'][
-                'preferred_interest'] = lp_preferred_interest
-            equity['limited_partner']['distributions'] = lp_distributions
-            equity['limited_partner'][
-                'beginning_balance'] = lp_beginning_balance
-
-            gp_preferred_interest = []
-            gp_distributions = []
-            gp_beginning_balance = [
-                -equity['general_partner']['equity_contributions'][0]
-            ]
-
-            for years in range(0, 10):
-                gp_preferred_interest_item = gp_beginning_balance[
-                    years] * preferred_return_percent / 100
-                gp_preferred_interest.append(
-                    round(gp_preferred_interest_item, 2))
-                gp_leveraged_cash_flow_portion = leveraged_cash_flow[
-                    years + 1] * gp_equity_percent / 100
-
-                gp_distribution_item = 0
-                if gp_leveraged_cash_flow_portion > 0:
-                    if (gp_beginning_balance[years] + gp_preferred_interest_item
-                       ) < gp_leveraged_cash_flow_portion:
-                        gp_distribution_item = gp_beginning_balance[
-                            years] + gp_preferred_interest_item
-                    else:
-                        gp_distribution_item = gp_leveraged_cash_flow_portion
-                gp_distributions.append(round(gp_distribution_item, 2))
-
-                gp_beginning_balance_item = gp_beginning_balance[
-                    years] + gp_preferred_interest_item - gp_distribution_item
-                gp_beginning_balance.append(round(gp_beginning_balance_item, 2))
-
-            equity['general_partner'][
-                'preferred_interest'] = gp_preferred_interest
-            equity['general_partner']['distributions'] = gp_distributions
-            equity['general_partner'][
-                'beginning_balance'] = gp_beginning_balance
-
-            equity['sale_cash_for_final_split'] = leveraged_cash_flow[
-                -1] - lp_distributions[-1] - gp_distributions[-1]
-
-            promotion_over_preferred_return_percent = equity[
-                'promotion_over_preferred_return_percent']
-            lp_cash_flow = []
-            lp_cash_flow.append(
-                equity['limited_partner']['equity_contributions'][0])
-            lp_cash_flow = lp_cash_flow + lp_distributions
-            tier_results = None
+            tiers = None
             if 'waterfall_tiers' in equity:
-                tiers = self._validated_waterfall_tiers(
-                    equity['waterfall_tiers'], preferred_return_percent)
-                tier_results = self._allocate_waterfall_tiers(
-                    tiers, lp_cash_flow,
-                    equity['sale_cash_for_final_split'] * lp_equity_percent /
-                    100)
-                equity['waterfall_tier_results'] = tier_results
-                lp_cash_flow[-1] = round(
-                    lp_cash_flow[-1] +
-                    sum(item['lp_amount'] for item in tier_results), 2)
-            else:
-                lp_cash_flow[-1] = round(
-                    lp_cash_flow[-1] +
-                    equity['sale_cash_for_final_split'] * lp_equity_percent /
-                    100 * (1 - promotion_over_preferred_return_percent / 100),
-                    2)
-            equity['limited_partner']['cash_flow'] = lp_cash_flow
-            if share_classes is not None:
-                equity['share_class_results'] = self._share_class_results(
-                    share_classes, lp_cash_flow[-1] - lp_distributions[-1])
-
-            gp_cash_flow = []
-            gp_cash_flow.append(
-                equity['general_partner']['equity_contributions'][0])
-            gp_cash_flow = gp_cash_flow + gp_distributions
-            if tier_results is not None:
-                gp_cash_flow[-1] = round(
-                    gp_cash_flow[-1] +
-                    equity['sale_cash_for_final_split'] * gp_equity_percent /
-                    100 + sum(item['gp_amount'] for item in tier_results), 2)
-            else:
-                gp_cash_flow[-1] = round(
-                    gp_cash_flow[-1] +
-                    equity['sale_cash_for_final_split'] * gp_equity_percent /
-                    100 + equity['sale_cash_for_final_split'] *
-                    lp_equity_percent / 100 *
-                    promotion_over_preferred_return_percent / 100, 2)
-            equity['general_partner']['cash_flow'] = gp_cash_flow
+                tiers = self._validated_waterfall_tiers(equity['waterfall_tiers'], pref)
+            splits = []
+            for year, cash in enumerate(leveraged_cash_flow[1:], 1):
+                for partner in (gp, lp):
+                    partner['cash_flow'].append(round(
+                        partner['equity_contributions'][year]
+                        + partner['distributions'][year - 1], 2))
+                # Distribute surplus in the year it arises. A shortfall has
+                # already been funded and cannot also be a negative sale split.
+                residual = round(cash - gp['cash_flow'][-1] - lp['cash_flow'][-1], 2)
+                lp_share = residual * lp['equity_percent'] / 100
+                if tiers:
+                    results = self._allocate_waterfall_tiers(tiers, lp['cash_flow'], lp_share)
+                    equity['waterfall_tier_results'] = results
+                    split = sum(item['lp_amount'] for item in results)
+                else:
+                    split = lp_share * (1 - equity['promotion_over_preferred_return_percent'] / 100)
+                splits.append(round(split, 2))
+                lp['cash_flow'][-1] = round(lp['cash_flow'][-1] + splits[-1], 2)
+                gp['cash_flow'][-1] = round(cash - lp['cash_flow'][-1], 2)
+            equity['sale_cash_for_final_split'] = residual
+            if 'share_classes' in lp:
+                equity['share_class_results'] = self._share_class_results(lp_classes, splits)
 
         return config
 
@@ -500,58 +462,44 @@ class MultiFamily:
         return sorted(checked, key=lambda item: item["priority"])
 
     @staticmethod
-    def _accrue_share_classes(classes, lp_contribution, lp_cash_by_year):
-        """Run the LP preferred-interest accrual per class, in priority order.
-
-        ``lp_contribution`` is the LP equity contribution at t = 0 (negative)
-        and ``lp_cash_by_year`` the LP share of the leveraged cash flow in
-        years 1 to 10. Each class contributes ``equity_percent_of_lp`` of the
-        LP equity and accrues its own preferred return on its balance. In each
-        year the classes are paid in priority order from the LP cash: a class
-        takes its balance plus preferred interest, or what cash is left, and
-        a later class receives only what the earlier classes leave.
-        """
-        results = []
+    def _split_classes(amount, classes):
+        """Use cumulative shares so the class amounts add up to the cent."""
+        allocated = percent = 0
         for item in classes:
-            contribution = lp_contribution * item["equity_percent_of_lp"] / 100
-            results.append(dict(item, contributions=[contribution],
-                                preferred_interest=[], distributions=[],
-                                beginning_balance=[round(-contribution, 2)]))
-        balances = [-item["contributions"][0] for item in results]
-        for cash in lp_cash_by_year:
-            available = cash
-            for index, item in enumerate(results):
-                interest = balances[index] * item["preferred_return_percent"] / 100
-                owed = balances[index] + interest
-                paid = 0
-                if available > 0:
-                    paid = owed if owed < available else available
-                    available -= paid
-                balances[index] = owed - paid
-                item["preferred_interest"].append(round(interest, 2))
-                item["distributions"].append(round(paid, 2))
-                item["beginning_balance"].append(round(balances[index], 2))
+            percent += item['equity_percent_of_lp']
+            total = round(amount * percent / 100, 2)
+            yield round(total - allocated, 2)
+            allocated = total
+
+    def _accrue_share_classes(self, classes, cash_by_year):
+        """Accrue preferred return on opening capital, then book year-end calls."""
+        results = [dict(item, contributions=[share], preferred_interest=[],
+                        distributions=[], beginning_balance=[-share])
+                   for item, share in zip(classes, self._split_classes(cash_by_year[0], classes))]
+        for cash in cash_by_year[1:]:
+            available = max(cash, 0)
+            calls = self._split_classes(min(cash, 0), classes)
+            for item, call in zip(results, calls):
+                balance = item['beginning_balance'][-1]
+                interest = round(balance * item['preferred_return_percent'] / 100, 2)
+                paid = round(min(available, balance + interest), 2)
+                available = round(available - paid, 2)
+                item['contributions'].append(call)
+                item['preferred_interest'].append(interest)
+                item['distributions'].append(paid)
+                item['beginning_balance'].append(round(balance + interest - paid - call, 2))
         return results
 
-    @staticmethod
-    def _share_class_results(classes, lp_final_split):
-        """Per-class cash flow, IRR and equity multiple.
-
-        The LP share of the final-year split (after the GP promote) is shared
-        by ``equity_percent_of_lp``. Returns ``[{name, equity_percent_of_lp,
-        preferred_return_percent, priority, contributions, preferred_interest,
-        distributions, beginning_balance, cash_flow, irr, equity_multiple}]``.
-        """
+    def _share_class_results(self, classes, splits):
         for item in classes:
-            cash_flow = [item["contributions"][0]] + list(item["distributions"])
-            cash_flow[-1] = round(
-                cash_flow[-1] + lp_final_split * item["equity_percent_of_lp"] / 100,
-                2)
-            item["cash_flow"] = cash_flow
-            item["irr"] = round(npf.irr(cash_flow) * 100, 2)
-            inflow = sum(value for value in cash_flow if value > 0)
-            outflow = -sum(value for value in cash_flow if value < 0)
-            item["equity_multiple"] = round(inflow / outflow, 2)
+            item['cash_flow'] = list(item['contributions'])
+        for year, split in enumerate(splits, 1):
+            for item, share in zip(classes, self._split_classes(split, classes)):
+                item['cash_flow'][year] = round(
+                    item['cash_flow'][year] + item['distributions'][year - 1] + share, 2)
+        for item in classes:
+            item['irr'] = self._irr(item['cash_flow'], 2)
+            item['equity_multiple'] = self._multiple(item['cash_flow'], 2)
         return classes
 
     @staticmethod
@@ -597,21 +545,17 @@ class MultiFamily:
 
     @staticmethod
     def _allocate_waterfall_tiers(tiers, lp_cash_flow, lp_residual):
-        """Split the LP pro-rata share of the final-year residual band by band.
+        """Split the LP pro-rata share of the current surplus band by band.
 
-        ``lp_cash_flow`` is the LP vector before the final split (contribution
-        at t = 0, distributions after it); ``lp_residual`` is
-        ``sale_cash_for_final_split * lp_equity_percent / 100``. In tier k the
+        ``lp_cash_flow`` includes all calls and distributions before this split.
+        ``lp_residual`` is the LP percentage of the surplus. In tier k the
         LP receives ``(100 - gp_promote_percent_k) %`` and the GP
         ``gp_promote_percent_k %`` of the residual consumed, until the LP IRR
         reaches the next hurdle; the top tier takes whatever is left.
 
         The amount the LP needs to reach hurdle h is solved in closed form:
-        adding x at the final period n raises the NPV at rate h by
-        ``x / (1 + h)^n``, so ``x = max(0, -NPV_h) (1 + h)^n``. This assumes a
-        conventional LP vector (one outflow, then inflows), for which the IRR
-        is the unique NPV root. A residual at or below zero is split at the
-        first tier's promote, as the single-split model does.
+        adding x at period n raises the NPV at rate h by ``x / (1 + h)^n``,
+        so ``x = max(0, -NPV_h) (1 + h)^n``.
 
         Returns ``[{irr_hurdle_percent, gp_promote_percent, lp_amount,
         gp_amount}]``; the amounts sum to ``lp_residual``.
@@ -675,12 +619,18 @@ class MultiFamily:
         return config
 
     def add_Purchase_Price(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
-            if project['entry']['Purchase_Price'] is None:
-                project['Purchase_Price'] = project['NOI']['Amount'][
-                    0] / project['entry']['Cap_Rate'] * 100
-
+        for project in config['projects']:
+            entry = project['entry']
+            if entry.get('Purchase_Price') is None:
+                cap = entry.get('Cap_Rate')
+                amounts = project['NOI']['amount']
+                if not cap or cap <= 0 or not math.isfinite(cap):
+                    raise ValueError("positive entry Cap_Rate required to derive Purchase_Price")
+                if not amounts or not amounts[0] or amounts[0] <= 0:
+                    raise ValueError("positive entry NOI required to derive Purchase_Price")
+                entry['Purchase_Price'] = amounts[0] * 100 / cap
+            if not math.isfinite(entry['Purchase_Price']) or entry['Purchase_Price'] <= 0:
+                raise ValueError("Purchase_Price must be positive")
         return config
 
     def add_Cap_Rate(self, config):
@@ -697,18 +647,17 @@ class MultiFamily:
 
         return config
 
-    def add_annual_loan_payment(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
-            if 'finance' in project and (
-                    project['finance']['loan']['annual_loan_payment'] is None):
-                monthly_rate = project['finance']['loan']['r'] / 12 / 100
-                terms = project['finance']['loan']['Amortization'] * 12
-                loan_amount = project['finance']['loan']['Amount']
-                monthly_pmt = (npf.pmt(monthly_rate, terms, loan_amount)) * -1
-                project['finance']['loan']['annual_loan_payment'] = round(
-                    monthly_pmt * 12, 2)
+    @staticmethod
+    def _annual_payment(loan):
+        monthly = -npf.pmt(loan['r'] / 1200, loan['Amortization'] * 12, loan['Amount'])
+        return round(monthly * 12, 2)
 
+    def add_annual_loan_payment(self, config):
+        for project in config['projects']:
+            if 'finance' in project:
+                loan = project['finance']['loan']
+                if loan.get('annual_loan_payment') is None:
+                    loan['annual_loan_payment'] = self._annual_payment(loan)
         return config
 
     def add_interest_and_principle_pmts(self, config):
@@ -746,11 +695,13 @@ class MultiFamily:
             equity_capital_and_fees = -project['cash_flow'][
                 'leveraged_cash_flow'][0]
 
+            if equity_capital_and_fees <= 0:
+                raise ValueError("purchase must require positive initial equity")
             if len(project['cash_flow']['free_cash_flow']) == 0:
                 free_cash_flow = [
                     NOI[i] - renovation_costs[i] + principle_payment[i] +
                     interest_payment[i] - asset_management_fee_amount[i]
-                    for i in range(0, 10)
+                    for i in range(project['hold_years'])
                 ]
                 project['cash_flow']['free_cash_flow'] = free_cash_flow
 
@@ -814,66 +765,46 @@ class MultiFamily:
                     0] + loan_amount - loan_origination_fee
                 leveraged_cash_flow.append(round(leveraged_cash_flow_item, 1))
 
-                leveraged_cash_flow_0_to_10 = [
+                annual_cash = [
                     unleveraged_cash_flow[i + 1] + principle_payment[i] +
-                    interest_payment[i] for i in range(0, 10)
+                    interest_payment[i] for i in range(project['hold_years'])
                 ]
-                leveraged_cash_flow = leveraged_cash_flow + leveraged_cash_flow_0_to_10
+                leveraged_cash_flow = leveraged_cash_flow + annual_cash
                 leveraged_cash_flow[-1] = leveraged_cash_flow[-1] - loan_payoff
-                cash_flow['leveraged_cash_flow'] = leveraged_cash_flow
+                cash_flow['leveraged_cash_flow'] = [round(value, 2) for value in leveraged_cash_flow]
 
         return config
 
+    @staticmethod
+    def _irr(flows, digits):
+        rate = npf.irr(flows)
+        if not math.isfinite(rate):
+            return "not available: no finite IRR for these cash flows"
+        return round(rate * 100, digits)
+
+    @staticmethod
+    def _multiple(flows, digits):
+        contributions = -sum(value for value in flows if value < 0)
+        if not contributions:
+            return "not available: no equity contributions"
+        return round(sum(value for value in flows if value > 0) / contributions, digits)
+
     def add_irr(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
-            equity = project['finance']['equity']
-
-            leveraged_cash_flow = project['cash_flow']['leveraged_cash_flow']
-            irr = npf.irr(leveraged_cash_flow) * 100
-            project['cash_flow']['irr'] = round(irr, 4)
-
-            gp_cash_flow = equity['general_partner']['cash_flow']
-            gp_irr = npf.irr(gp_cash_flow) * 100
-            equity['general_partner']['irr'] = round(gp_irr, 2)
-
-            lp_cash_flow = equity['limited_partner']['cash_flow']
-            lp_irr = npf.irr(lp_cash_flow) * 100
-            equity['limited_partner']['irr'] = round(lp_irr, 2)
-
+        for project in config['projects']:
+            cash = project['cash_flow']
+            cash['irr'] = self._irr(cash['leveraged_cash_flow'], 4)
+            for key in ('general_partner', 'limited_partner'):
+                partner = project['finance']['equity'][key]
+                partner['irr'] = self._irr(partner['cash_flow'], 2)
         return config
 
     def add_equity_multiple(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
-            equity = project['finance']['equity']
-
-            equity_capital_and_fees = -project['cash_flow'][
-                'leveraged_cash_flow'][0]
-
-            leveraged_cash_flow = project['cash_flow']['leveraged_cash_flow']
-            equity_multiple = sum(
-                leveraged_cash_flow[1:]) / equity_capital_and_fees
-            project['cash_flow']['equity_multiple'] = round(equity_multiple, 4)
-
-            gp_cash_flow = equity['general_partner']['cash_flow']
-            gp_positive_cash_flow = sum(
-                [item if item > 0 else 0 for item in gp_cash_flow])
-            gp_equity = -1 * sum(
-                [item if item < 0 else 0 for item in gp_cash_flow])
-            gp_equity_multiple = gp_positive_cash_flow / gp_equity
-            equity['general_partner']['equity_multiple'] = round(
-                gp_equity_multiple, 2)
-
-            lp_cash_flow = equity['limited_partner']['cash_flow']
-            lp_positive_cash_flow = sum(
-                [item if item > 0 else 0 for item in lp_cash_flow])
-            lp_equity = -1 * sum(
-                [item if item < 0 else 0 for item in lp_cash_flow])
-            lp_equity_multiple = lp_positive_cash_flow / lp_equity
-            equity['limited_partner']['equity_multiple'] = round(
-                lp_equity_multiple, 2)
-
+        for project in config['projects']:
+            cash = project['cash_flow']
+            cash['equity_multiple'] = self._multiple(cash['leveraged_cash_flow'], 4)
+            for key in ('general_partner', 'limited_partner'):
+                partner = project['finance']['equity'][key]
+                partner['equity_multiple'] = self._multiple(partner['cash_flow'], 2)
         return config
 
     def add_loan_metrics(self, config):
@@ -886,11 +817,15 @@ class MultiFamily:
             project['finance']['loan']['ltv'] = round(ltv, 2)
 
             renovation_costs = sum(project['renovation_costs'])
-            exit_closing_cost = loan_amount * project['exit'][
-                'closing_cost_percentage'] / 100
-            ltc = loan_amount / (Purchase_Price + renovation_costs +
-                                 exit_closing_cost) * 100
-            project['finance']['loan']['ltc'] = round(ltc, 2)
+            # Acquisition and improvement cost excludes financing and sale costs.
+            closing = project['entry'].get('closing_cost', {}).get('amount')
+            fee = project['entry'].get('acquisition_fee', {}).get('amount')
+            if closing is None or fee is None:
+                ltc = "not available: missing entry closing cost or acquisition fee"
+            else:
+                cost = Purchase_Price + closing + fee + renovation_costs
+                ltc = round(100 * loan_amount / cost, 2)
+            project['finance']['loan']['ltc'] = ltc
 
             NOI_amount = project['NOI']['amount']
             dscr = NOI_amount[0] / project['finance']['loan'][

@@ -39,6 +39,8 @@ Changes merged since the repository was published on 25 Dec 2026 with code and a
 
 ### Fixed
 
+- Multifamily purchase analysis now counts every capital call, uses entry costs for loan-to-cost, derives missing prices from NOI, and runs stress cases across the chosen hold (#18, #32).
+
 - public_data: FRED fetch works again; annual tables keep complete years only (part of #43) (#66)
 - assethold console script; add write_summary (part of #29) (#47)
 - typing: six more files on the blocking mypy list (part of #14) (#49)
