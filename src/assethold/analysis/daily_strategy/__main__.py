@@ -6,19 +6,18 @@ Usage:
 
 Options:
     --accounts {all,individual,ira}   Filter to a specific account type (default: all)
-    --date YYYY-MM-DD                 Override today's date for the report
+    --date YYYY-MM-DD                 Check that the report date is today
     --no-cache                        Bypass market data cache
     --no-write                        Print to terminal only; do not write report files
     --config PATH                     Path to daily_strategy.yaml (default: $ASSETHOLD_DAILY_STRATEGY_CONFIG, then config/daily_strategy.yaml, then config/daily_strategy.example.yaml)
     --compare TICKER[,TICKER...]      Analyse arbitrary tickers alongside portfolio positions.
-                                      Tickers are comma-separated (e.g. AAPL,MSFT,NVDA).
+                                      Tickers are comma-separated (e.g. SYN1,SYN2).
                                       When omitted, the watchlist: section in config is used
                                       automatically if non-empty.
     --intraday                        Enable market-hours-aware caching: OHLCV TTL drops to
                                       `intraday_ttl_minutes` (config knob, default 15) during
                                       the NYSE regular session. Fails loud if the market is
-                                      closed at invocation time. The --date flag overrides the
-                                      report date but NOT the pre-flight check.
+                                      closed at invocation time. Only today is supported.
 """
 
 from __future__ import annotations
@@ -53,7 +52,7 @@ def _build_fetcher_kwargs(args: argparse.Namespace, config: dict) -> dict:
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m assethold.analysis.daily_strategy",
-        description="Generate daily build/hold/trim strategy for long-term portfolio positions.",
+        description="Describe recent prices and check portfolio weights.",
     )
     parser.add_argument(
         "--accounts",
@@ -65,7 +64,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         "--date",
         type=str,
         default=None,
-        help="Override today's date for the report (YYYY-MM-DD)",
+        help="Check that the report date is today (YYYY-MM-DD)",
     )
     parser.add_argument(
         "--no-cache",
@@ -111,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv or sys.argv[1:])
 
     # --intraday pre-flight: fail loud if NYSE regular session is not open NOW
-    # (independent of --date, which only controls the report date).
+    # (independent of --date).
     if args.intraday:
         from assethold.utils.market_hours import is_market_open, next_open
         if not is_market_open():
@@ -135,6 +134,11 @@ def main(argv: list[str] | None = None) -> int:
             report_date = datetime.strptime(args.date, "%Y-%m-%d")
         except ValueError:
             print(f"ERROR: Invalid date format '{args.date}'. Use YYYY-MM-DD.", file=sys.stderr)
+            return 1
+
+        if report_date.date() != datetime.today().date():
+            print("Report not available for --date outside today. Live inputs cannot "
+                  "be backdated. Use backtest.replay for historical prices.", file=sys.stderr)
             return 1
 
     # Load config
@@ -218,29 +222,31 @@ def main(argv: list[str] | None = None) -> int:
         print(f"WARNING: Could not fetch data for: {', '.join(failed)}", file=sys.stderr)
 
     # Score positions
-    from assethold.analysis.daily_strategy.signals import SignalEngine
+    from assethold.analysis.daily_strategy.signals import SignalEngine, price_issue
 
     engine = SignalEngine(config)
-    # Portfolio value excludes synthetic watchlist shares (shares=0)
-    total_value = 0.0
+    holdings_by_value: dict[str, float] = {}
+    today = datetime.today().date()
     for p in tradeable:
+        if p.shares <= 0:
+            continue
         snap = snapshots.get(p.ticker)
-        if snap is not None and p.shares > 0:
-            total_value += p.shares * snap.current_price
+        if price_issue(snap, today):
+            holdings_by_value.clear()
+            break
+        holdings_by_value[p.ticker] = (
+            holdings_by_value.get(p.ticker, 0) + p.shares * snap.current_price
+        )
+    total_value = sum(holdings_by_value.values()) or None
     signals = engine.score_batch(positions, snapshots, portfolio_value=total_value)
 
-    # Sector exposure tracker
-    from assethold.portfolio.sector_tracker import SectorTracker
+    sector_breakdown = None
+    if total_value:
+        from assethold.portfolio.sector_tracker import SectorTracker
 
-    sector_tracker = SectorTracker()
-    holdings_by_value: dict[str, float] = {}
-    for p in tradeable:
-        snap = snapshots.get(p.ticker)
-        if snap is not None and p.shares > 0:
-            holdings_by_value[p.ticker] = p.shares * snap.current_price
-
-    sector_breakdown = sector_tracker.build_breakdown(holdings_by_value)
-    print(sector_tracker.format_table(sector_breakdown))
+        sector_tracker = SectorTracker()
+        sector_breakdown = sector_tracker.build_breakdown(holdings_by_value)
+        print(sector_tracker.format_table(sector_breakdown))
 
     # Signal history: detect changes vs prior day
     from assethold.analysis.daily_strategy.history import HistoryStore

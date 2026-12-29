@@ -90,8 +90,9 @@ class TestSignalChange:
         c = SignalChange("BRKB", "HOLD", "BUILD", prev_score=0.1, curr_score=0.3)
         text = c.format()
         assert "BRKB" in text
-        assert "HOLD" in text
-        assert "BUILD" in text
+        # +.10 is inside the middle band. +.30 clears +.20.
+        assert "Near recent levels" in text
+        assert "Below recent levels" in text
 
     def test_format_contains_scores(self):
         c = SignalChange("BRKB", "HOLD", "BUILD", prev_score=0.123, curr_score=0.456)
@@ -195,7 +196,8 @@ class TestPrevious:
         store.record([_mock_signal("BRKB", "BUILD", 0.25)], report_date=yesterday)
 
         prev = store.previous(before=today)
-        assert prev["BRKB"].signal == "BUILD"
+        # Yesterday is one day later, and +.25 clears the +.20 boundary.
+        assert prev["BRKB"].signal == "Below recent levels"
         assert prev["BRKB"].date == yesterday
 
     def test_excludes_today(self, tmp_path):
@@ -237,8 +239,9 @@ class TestChanges:
         changes = store.changes(signals)
         assert len(changes) == 1
         assert changes[0].ticker == "BRKB"
-        assert changes[0].prev_signal == "HOLD"
-        assert changes[0].curr_signal == "BUILD"
+        # One crossing from .05 < .20 to .28 >= .20.
+        assert changes[0].prev_signal == "Near recent levels"
+        assert changes[0].curr_signal == "Below recent levels"
 
     def test_unchanged_signal_not_reported(self, tmp_path):
         store = _store(tmp_path)

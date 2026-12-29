@@ -63,11 +63,11 @@ ticker_aliases:
 # Signal engine settings
 # ---------------------------------------------------------------------------
 scoring:
-  rsi_oversold: 30          # RSI below this → maximum build signal
-  rsi_overbought: 70        # RSI above this → maximum trim signal
+  rsi_oversold: 30          # Lower RSI threshold for the price score
+  rsi_overbought: 70        # Upper RSI threshold for the price score
   sma_history_days: 252     # Trading days of price history to fetch
   info_cache_ttl_hours: 24  # How long to cache yfinance .info (fundamentals)
-  price_cache_ttl_hours: 4  # How long to cache intraday OHLCV
+  price_cache_ttl_hours: 4  # Source TTL, separate from the daily CSV buffer
   # Intraday TTL (minutes) used by --intraday flag during the NYSE regular session.
   # See docs/reports/2026-04-16-realtime-phase1-design.md.
   intraday_ttl_minutes: 15
@@ -75,12 +75,9 @@ scoring:
 # ---------------------------------------------------------------------------
 # Per-ticker targets and position modes
 # ---------------------------------------------------------------------------
-# mode: managed  → full signal range (Strong Build ↔ Strong Trim)
-# mode: trim_only → position can only signal HOLD or TRIM (no positive build
-#                   signal from weight drift; RSI/SMA build signals suppressed)
-#
-# target_weight (%) applies to managed positions.
-# max_weight    (%) triggers trim signal if position exceeds this threshold.
+# Legacy mode (managed or trim_only) does not change the price score.
+# target_weight (%) and max_weight (%) are checked independently across
+# the selected accounts, regardless of mode.
 # ---------------------------------------------------------------------------
 # Watchlist / comparison tickers
 # ---------------------------------------------------------------------------

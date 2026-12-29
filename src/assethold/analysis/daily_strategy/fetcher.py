@@ -5,15 +5,15 @@ Wraps StockDataSource (OHLCV + cache) and adds fundamental data from
 yfinance Ticker.info (P/E, price-to-book, 52-week range).
 
 Fundamental info is cached as a JSON sidecar next to the OHLCV cache with a
-longer TTL (24 h by default) because fundamentals update infrequently.
+TTL of 24 h by default.
 """
 
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from math import isfinite
 from pathlib import Path
 from typing import Any, Optional
 
@@ -29,16 +29,34 @@ from assethold.signals.indicators import calculate_rsi, calculate_sma
 from assethold.analysis.daily_strategy.insider import InsiderFetcher, InsiderTrend
 
 
+MAX_PRICE_AGE = timedelta(days=4)
+
+
+def price_indicators(frame: pd.DataFrame) -> pd.DataFrame:
+    """Trailing indicators shared by live and replayed snapshots."""
+    frame = calculate_rsi(frame, period=14)
+    frame = calculate_sma(frame, window=50)
+    return calculate_sma(frame, window=200)
+
+
+def range_percentages(
+    price: float, low: float | None, high: float | None,
+) -> tuple[float | None, float | None]:
+    if low is None or high is None or not 0 < low < high or not isfinite(price):
+        return None, None
+    return round((price - low) / (high - low) * 100, 2), round((high - price) / high * 100, 2)
+
+
 @dataclass
 class MarketSnapshot:
     """Current market data for a single ticker."""
 
     ticker: str
     current_price: float
-    week52_high: float
-    week52_low: float
-    pct_from_52w_low: float    # 0–100 % relative to 52-week range
-    pct_from_52w_high: float   # 0–100 % distance below the 52-week high
+    week52_high: Optional[float]
+    week52_low: Optional[float]
+    pct_from_52w_low: Optional[float]    # 0–100 % relative to 52-week range
+    pct_from_52w_high: Optional[float]   # 0–100 % distance below the 52-week high
     rsi_14: Optional[float]
     sma_50: Optional[float]
     sma_200: Optional[float]
@@ -50,6 +68,18 @@ class MarketSnapshot:
     market_cap: Optional[float] = None
     beta: Optional[float] = None
     analyst_rating: Optional[str] = None
+    price_date: Optional[date] = None
+
+    def price_issue(self, as_of: date) -> Optional[str]:
+        if self.current_price is None or not isfinite(self.current_price) or self.current_price <= 0:
+            return "missing or invalid price"
+        if pd.isna(self.price_date):
+            return "missing price date"
+        if self.price_date > as_of:
+            return "future price"
+        if as_of - self.price_date > MAX_PRICE_AGE:
+            return f"stale price from {self.price_date}"
+        return None
 
 
 class MarketDataFetcher:
@@ -68,7 +98,7 @@ class MarketDataFetcher:
         Args:
             cache_dir:               Directory for all cache files. Defaults to
                                      StockDataSource's default (data/stocks/cache).
-            price_cache_ttl_hours:   OHLCV cache validity (4h, used outside market hours).
+            price_cache_ttl_hours:   Underlying source TTL. Daily CSV uses a four-day buffer.
             info_cache_ttl_hours:    Fundamental info cache validity (24h).
             history_days:            Trading days of price history to fetch.
             market_hours_aware:      When True, the OHLCV freshness buffer
@@ -77,12 +107,7 @@ class MarketDataFetcher:
             intraday_ttl_minutes:    Buffer (minutes) used during the regular
                                      session when market_hours_aware is True.
         """
-        # Cache-TTL precedence (issue #21): MarketDataFetcher intentionally
-        # uses its OWN price_cache_ttl_hours knob (sourced from
-        # daily_strategy.yaml:price_cache_ttl_hours, default 4h) rather than
-        # watchlist.yml:settings.cache_ttl_hours. The daily_strategy pipeline
-        # does not read watchlist.yml; unifying the two TTL knobs is a separate
-        # deduplication concern explicitly out of scope for #21.
+        # The persistent daily CSV has its own date check in _fetch_ohlcv.
         self._source = StockDataSource(
             cache_dir=cache_dir,
             cache_ttl_hours=price_cache_ttl_hours,
@@ -117,19 +142,21 @@ class MarketDataFetcher:
         """
         ticker = ticker.upper().strip()
 
-        price_df = self._fetch_ohlcv(ticker)
-        price_df = calculate_rsi(price_df, period=14)
-        price_df = calculate_sma(price_df, window=50)
-        price_df = calculate_sma(price_df, window=200)
+        price_df = self._fetch_ohlcv(ticker).sort_values("date").drop_duplicates("date")
+        price_df["close"] = pd.to_numeric(price_df["close"], errors="coerce")
+        price_df["close"] = price_df["close"].where(
+            price_df["close"].between(0, float("inf"), inclusive="neither")
+        )
+        price_df = price_indicators(price_df)
 
         current_price = float(price_df["close"].iloc[-1])
-        rsi_14 = self._last_valid(price_df, "rsi_14")
-        sma_50 = self._last_valid(price_df, "sma_50")
-        sma_200 = self._last_valid(price_df, "sma_200")
+        rsi_14 = self._latest(price_df, "rsi_14")
+        sma_50 = self._latest(price_df, "sma_50")
+        sma_200 = self._latest(price_df, "sma_200")
 
         info = self._fetch_info(ticker)
-        week52_high = float(info.get("fiftyTwoWeekHigh") or info.get("52WeekHigh") or current_price)
-        week52_low = float(info.get("fiftyTwoWeekLow") or info.get("52WeekLow") or current_price)
+        week52_high = self._safe_float(info.get("fiftyTwoWeekHigh") or info.get("52WeekHigh"))
+        week52_low = self._safe_float(info.get("fiftyTwoWeekLow") or info.get("52WeekLow"))
         pe_ratio = self._safe_float(info.get("trailingPE"))
         price_to_book = self._safe_float(info.get("priceToBook"))
         forward_pe = self._safe_float(info.get("forwardPE"))
@@ -140,23 +167,18 @@ class MarketDataFetcher:
         if analyst_rating is not None:
             analyst_rating = str(analyst_rating)
 
-        price_range = week52_high - week52_low
-        pct_from_low = (
-            (current_price - week52_low) / price_range * 100 if price_range > 0 else 50.0
-        )
-        pct_from_high = (
-            (week52_high - current_price) / week52_high * 100 if week52_high > 0 else 0.0
-        )
+        pct_from_low, pct_from_high = range_percentages(current_price, week52_low, week52_high)
 
         insider_trend = self._insider.fetch(ticker)
 
         return MarketSnapshot(
             ticker=ticker,
             current_price=current_price,
+            price_date=pd.Timestamp(price_df["date"].iloc[-1]).date(),
             week52_high=week52_high,
             week52_low=week52_low,
-            pct_from_52w_low=round(pct_from_low, 2),
-            pct_from_52w_high=round(pct_from_high, 2),
+            pct_from_52w_low=pct_from_low,
+            pct_from_52w_high=pct_from_high,
             rsi_14=rsi_14,
             sma_50=sma_50,
             sma_200=sma_200,
@@ -229,11 +251,11 @@ class MarketDataFetcher:
                     if datetime.now() - mtime < self._intraday_ttl:
                         return existing
                     # else fall through to fetch
-                elif last_date >= today - _dt.timedelta(days=4):
+                elif last_date >= today - MAX_PRICE_AGE:
                     return existing
             else:
                 # Legacy 4-day buffer: covers weekends and market holidays
-                if last_date >= today - _dt.timedelta(days=4):
+                if last_date >= today - MAX_PRICE_AGE:
                     return existing
 
             fetch_start = (last_date + _dt.timedelta(days=1)).strftime("%Y-%m-%d")
@@ -290,12 +312,11 @@ class MarketDataFetcher:
         return datetime.now() - mtime < self._info_ttl
 
     @staticmethod
-    def _last_valid(df: pd.DataFrame, col: str) -> Optional[float]:
-        """Return the last non-NaN value in a column, or None."""
+    def _latest(df: pd.DataFrame, col: str) -> Optional[float]:
+        """Never carry a previous indicator through a missing close."""
         if col not in df.columns:
             return None
-        series = df[col].dropna()
-        return float(series.iloc[-1]) if not series.empty else None
+        return MarketDataFetcher._safe_float(df[col].iloc[-1])
 
     @staticmethod
     def _safe_float(value: Any) -> Optional[float]:
@@ -304,6 +325,6 @@ class MarketDataFetcher:
             return None
         try:
             result = float(value)
-            return result if result == result else None  # NaN check
+            return result if isfinite(result) else None
         except (TypeError, ValueError):
             return None

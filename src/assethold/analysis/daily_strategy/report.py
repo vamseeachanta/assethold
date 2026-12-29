@@ -5,7 +5,6 @@ Produces a Markdown report with two sections:
   1. Per-account — each Fidelity account on its own table
   2. Combined portfolio — all accounts merged, with final signals
 
-Signal ordering: STRONG BUILD -> BUILD -> HOLD -> TRIM -> STRONG TRIM
 """
 
 from __future__ import annotations
@@ -19,24 +18,24 @@ from typing import Optional
 import pandas as pd
 
 from assethold.analysis.daily_strategy.history import SignalChange
-from assethold.analysis.daily_strategy.signals import PositionSignal
+from assethold.analysis.daily_strategy.signals import (
+    DISCLOSURE, METHOD, SIGNAL_ORDER, PositionSignal, portfolio_total,
+)
 from assethold.portfolio.sector_tracker import SectorBreakdown, RebalancingSuggestion
 
-_SIGNAL_ORDER = {
-    "STRONG BUILD": 0,
-    "BUILD": 1,
-    "HOLD": 2,
-    "TRIM": 3,
-    "STRONG TRIM": 4,
-}
+def format_total(value: float | None) -> str:
+    return f"${value:,.2f}" if value else "not available (missing prices or holdings)"
 
-_SIGNAL_EMOJI = {
-    "STRONG BUILD": "▲▲",
-    "BUILD": "▲",
-    "HOLD": "—",
-    "TRIM": "▼",
-    "STRONG TRIM": "▼▼",
-}
+
+def format_weight(value: float, total: float | None) -> str:
+    return f"{value / total:.1%}" if total else "not available (missing portfolio value)"
+
+
+def unavailable_note(sig: PositionSignal) -> str:
+    return (
+        f"{sig.position.ticker} — not available ({', '.join(sig.rationale)}). "
+        f"Weight rule — {sig.weight_status}"
+    )
 
 
 class DailyStrategyReport:
@@ -73,7 +72,7 @@ class DailyStrategyReport:
             changes:            Signal changes vs prior day from HistoryStore.changes().
                                 When provided, a "Changes Today" section is prepended.
             sector_breakdown:   Optional sector exposure breakdown to append.
-            sector_suggestions: Optional rebalancing suggestions to append.
+            sector_suggestions: Legacy argument. Action suggestions are omitted.
             risk_metrics:       Optional dict mapping ticker -> position_risk() output.
                                 When provided, a "Risk Metrics" section is appended.
             fundamentals_df:    Optional DataFrame from FundamentalsScorer /
@@ -85,16 +84,17 @@ class DailyStrategyReport:
         """
         date = report_date or datetime.today()
         date_str = date.strftime("%Y-%m-%d")
-        tradeable = [s for s in signals if s.position.tradeable and s.snapshot is not None]
+        tradeable = [s for s in signals if s.position.tradeable and s.score is not None]
 
-        total_value = sum(
-            s.position.shares * s.snapshot.current_price for s in tradeable
-        )
+        total_value = portfolio_total(signals)
 
         lines: list[str] = []
         lines.append(f"# Daily Portfolio Strategy — {date_str}")
         lines.append("")
-        lines.append(f"**Combined portfolio value:** ${total_value:,.2f}  ")
+        lines.append(DISCLOSURE)
+        lines.extend(f"- {unavailable_note(s)}" for s in signals if s.score is None)
+        lines.append("")
+        lines.append(f"**Combined portfolio value:** {format_total(total_value)}  ")
         lines.append(f"**Positions analysed:** {len(tradeable)}  ")
         lines.append(f"**Generated:** {date.strftime('%Y-%m-%d %H:%M')}")
         lines.append("")
@@ -108,6 +108,8 @@ class DailyStrategyReport:
             if changes:
                 for change in changes:
                     lines.append(f"- {change.format()}")
+            elif any(s.position.tradeable and s.score is None for s in signals):
+                lines.append("Changes not available for positions with missing scores.")
             else:
                 lines.append("*No signal changes since last run.*")
             lines.append("")
@@ -142,7 +144,7 @@ class DailyStrategyReport:
         lines.append("## Signal Details")
         lines.append("")
         seen_tickers: set[str] = set()
-        sorted_tradeable = sorted(tradeable, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2))
+        sorted_tradeable = sorted(tradeable, key=lambda s: SIGNAL_ORDER.get(s.signal, 2))
         for sig in sorted_tradeable:
             if sig.position.ticker in seen_tickers:
                 continue
@@ -156,9 +158,7 @@ class DailyStrategyReport:
             lines.append("---")
             lines.append("")
             st = SectorTracker()
-            lines.append(
-                st.render_sector_section(sector_breakdown, sector_suggestions)
-            )
+            lines.append(st.render_sector_section(sector_breakdown))
 
         # -- Risk metrics section -------------------------------------------
         if risk_metrics:
@@ -177,13 +177,7 @@ class DailyStrategyReport:
         lines.append("")
         lines.append("## Methodology")
         lines.append("")
-        lines.append(
-            "Signals are a weighted composite of RSI momentum (25%), 52-week position (20%), "
-            "price vs SMA-50 (20%), price vs SMA-200 (15%), and portfolio weight drift (10%). "
-            "Fundamentals scoring (P/E, P/B, EV/EBITDA) adds a sector-peer value lens (WRK-322). "
-            "`managed` positions use full signal range; `trim_only` positions (individual stocks) "
-            "are capped at HOLD — build signals are suppressed."
-        )
+        lines.append(METHOD)
         lines.append("")
         lines.append(
             "*Market data from Yahoo Finance (yfinance). Prices and ratios are delayed. "
@@ -226,33 +220,26 @@ class DailyStrategyReport:
         )
         return path
 
-    def print_summary(
-        self,
-        signals: list[PositionSignal],
-        total_value: float,
-    ) -> None:
-        """Print a compact combined-portfolio table to stdout."""
-        tradeable = [s for s in signals if s.position.tradeable and s.snapshot is not None]
-        print(f"\n{'Ticker':<8} {'Signal':<14} {'Score':>6} {'Price':>8} "
-              f"{'RSI':>6} {'Weight':>7}")
-        print("-" * 56)
-        for sig in sorted(tradeable, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2)):
+    def print_summary(self, signals: list[PositionSignal], total_value: float | None) -> None:
+        """Print scored and unavailable rows, including separate limits."""
+        if portfolio_total(signals) is None:
+            total_value = None
+        print(DISCLOSURE)
+        print("Ticker   Recent price level       Score   Price   RSI   Weight   Weight rule")
+        for sig in sorted(signals, key=lambda s: SIGNAL_ORDER.get(s.signal, 5)):
+            if sig.score is None:
+                print(unavailable_note(sig))
+                continue
             price = sig.snapshot.current_price
-            rsi = f"{sig.snapshot.rsi_14:.0f}" if sig.snapshot.rsi_14 else "N/A"
-            weight = (sig.position.shares * price / total_value * 100) if total_value > 0 else 0
-            icon = _SIGNAL_EMOJI.get(sig.signal, "")
+            weight = format_weight(sig.position.shares * price, total_value)
             print(
-                f"{sig.position.ticker:<8} {sig.signal + ' ' + icon:<14} "
-                f"{sig.score:>6.3f} ${price:>7.2f} {rsi:>6} {weight:>6.1f}%"
+                f"{sig.position.ticker:<8} {sig.signal:<24} {sig.score:+.3f} "
+                f"${price:>7.2f} {sig.snapshot.rsi_14:>5.1f} {weight}   {sig.weight_status}"
             )
-        print(f"\nTotal: ${total_value:,.2f}")
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
+        print(f"Total {format_total(total_value)}")
 
     def _account_table(self, signals: list[PositionSignal]) -> list[str]:
-        rows = sorted(signals, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2))
+        rows = sorted(signals, key=lambda s: SIGNAL_ORDER.get(s.signal, 2))
         lines = [
             "| Ticker | Shares | Current Price | Value | Signal |",
             "|--------|-------:|-------------:|------:|--------|",
@@ -263,17 +250,15 @@ class DailyStrategyReport:
                 price = f"${sig.snapshot.current_price:,.2f}"
                 value = f"${pos.shares * sig.snapshot.current_price:,.2f}"
             else:
-                price = "N/A"
-                value = "N/A"
-            icon = _SIGNAL_EMOJI.get(sig.signal, "")
+                price = value = f"not available ({', '.join(sig.rationale)})"
             lines.append(
                 f"| {pos.ticker} | {pos.shares:.3f} | {price} | {value} "
-                f"| {sig.signal} {icon} |"
+                f"| {sig.signal} |"
             )
         return lines
 
     def _combined_table(
-        self, tradeable: list[PositionSignal], total_value: float
+        self, tradeable: list[PositionSignal], total_value: float | None
     ) -> list[str]:
         # Merge by ticker: sum shares across accounts
         by_ticker: dict[str, dict] = {}
@@ -285,12 +270,12 @@ class DailyStrategyReport:
 
         sorted_tickers = sorted(
             by_ticker.items(),
-            key=lambda kv: _SIGNAL_ORDER.get(kv[1]["sig"].signal, 2),
+            key=lambda kv: SIGNAL_ORDER.get(kv[1]["sig"].signal, 2),
         )
 
         lines = [
-            "| Ticker | Total Shares | Price | Market Value | Weight | Score | Signal | Insider |",
-            "|--------|-------------:|------:|-------------:|-------:|------:|--------|---------|",
+            "| Ticker | Total Shares | Price | Market Value | Weight | Score | Price label | Weight rule | Insider |",
+            "|--------|-------------:|------:|-------------:|-------:|------:|--------|---------|---------|",
         ]
         for ticker, data in sorted_tickers:
             sig = data["sig"]
@@ -298,8 +283,7 @@ class DailyStrategyReport:
             shares = data["shares"]
             price = snap.current_price
             value = shares * price
-            weight = value / total_value * 100 if total_value > 0 else 0
-            icon = _SIGNAL_EMOJI.get(sig.signal, "")
+            weight = format_weight(value, total_value)
             insider = getattr(snap, "insider_trend", None)
             insider_cell = "N/A"
             if insider is not None:
@@ -308,32 +292,30 @@ class DailyStrategyReport:
                 insider_cell = f"{insider.trend} {iicon}"
             lines.append(
                 f"| {ticker} | {shares:.3f} | ${price:,.2f} | ${value:,.2f} "
-                f"| {weight:.1f}% | {sig.score:+.3f} | {sig.signal} {icon} | {insider_cell} |"
+                f"| {weight} | {sig.score:+.3f} | {sig.signal} | {sig.weight_status} | {insider_cell} |"
             )
         return lines
 
-    def _signal_detail(self, sig: PositionSignal, total_value: float) -> list[str]:
+    def _signal_detail(self, sig: PositionSignal, total_value: float | None) -> list[str]:
         snap = sig.snapshot
         pos = sig.position
-        icon = _SIGNAL_EMOJI.get(sig.signal, "")
         value = pos.shares * snap.current_price
-        weight = value / total_value * 100 if total_value > 0 else 0
+        weight = format_weight(value, total_value)
 
         lines = [
-            f"### {pos.ticker} — {sig.signal} {icon}",
+            f"### {pos.ticker} — {sig.signal}",
             "",
             f"**Score:** {sig.score:+.3f} | "
             f"**Price:** ${snap.current_price:,.2f} | "
-            f"**Portfolio weight:** {weight:.1f}%",
+            f"**Account share of portfolio:** {weight} | Weight rule — {sig.weight_status}",
             "",
             f"52-week: low ${snap.week52_low:,.2f} / high ${snap.week52_high:,.2f} "
             f"(currently {snap.pct_from_52w_low:.0f}% of range)",
         ]
-        if snap.rsi_14 is not None:
-            lines.append(f"RSI-14: {snap.rsi_14:.1f} | ")
-        if snap.sma_50:
-            lines[-1] = lines[-1].rstrip(" | ")
-            lines[-1] += f"SMA-50: ${snap.sma_50:,.2f} | SMA-200: ${snap.sma_200 or 0:,.2f}"
+        lines.append(
+            f"RSI-14: {snap.rsi_14:.1f} | SMA-50: ${snap.sma_50:,.2f} | "
+            f"SMA-200: ${snap.sma_200:,.2f}"
+        )
 
         lines.append("")
         lines.append("**Key drivers:**")
@@ -427,7 +409,7 @@ class DailyStrategyReport:
         if not deep_value_rows.empty:
             tickers = ", ".join(deep_value_rows["ticker"].tolist())
             lines.append(
-                f"**Deep-value opportunities (top quintile vs sector peers):** {tickers}"
+                f"**Top quintile by sector value score:** {tickers}"
             )
             lines.append("")
 
