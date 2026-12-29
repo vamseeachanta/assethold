@@ -77,25 +77,38 @@ accounts:
       - { date: 2020-01-15, amount: 15000 }
 ```
 
-The engine **derives** each year's investment gain = `end − start − net_flow`, so
-you only supply values, cash, and dated flows.
+The engine derives each year's investment gain as `end − start − net_flow`.
+Use finite numbers for balances and signed flows, and positive prices for
+quotes. The opening balance must be nonnegative. Use calendar dates for
+valuations and flows. For `portfolio.as_of`, a quoted or unquoted ISO
+timestamp uses the calendar date as written.
 
 > Mode B (auto-parse raw broker transaction/statement exports, plus a per-stock
 > drilldown) is the planned extension — see issue #67.
 
 ## Calculation basis
 
-The first balance includes any transactions on that date. Only subsequent
-flows through the final valuation count. The benchmark nets flows by date
-before checking for overdrafts. Each net flow uses the latest available
-close on or before its date. The frozen monthly file must
-cover the last completed calendar month, including the valuation month on
-its final day. A close up to three days before month-end allows for closures. Missing or stale prices suppress the comparison.
+The first balance includes transactions on that date. The benchmark nets
+subsequent flows by date through the final valuation. It trades each net
+amount at the latest close on or before that date. Exact fractions of the
+decimal amounts and prices keep a full withdrawal at zero. A withdrawal
+above the available value makes the comparison unavailable.
 
-XIRR uses actual days over 365. Without valuations at each cash flow, annual
-time-weighted returns are Modified Dietz estimates. Lifetime TWR links them
-geometrically. Combined results require matching valuation dates, with the
-last balance dated `portfolio.as_of`. Undefined results show the reason.
+The frozen monthly file must cover the last completed calendar month,
+including the valuation month on its final day. A close up to three days
+before month-end allows for closures. Missing or stale prices suppress the
+comparison.
+
+[XIRR](https://support.microsoft.com/en-us/excel/functions/xirr-function)
+uses actual days over 365. The solver returns one bracketed root. Cash flows
+that change sign repeatedly can have several valid rates.
+
+Annual time-weighted returns are
+[Modified Dietz estimates](https://www.gipsstandards.org/standards/gips-standards-for-firms/gips-standards-handbook-for-firms/)
+with end-of-day cash flows. Lifetime TWR links all annual estimates
+geometrically. A year without positive weighted capital has no defined
+return, so lifetime TWR, drawdown and volatility are unavailable. Combined
+results require matching valuation dates ending on `portfolio.as_of`.
 
 ## Continual improvement
 

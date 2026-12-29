@@ -1,11 +1,12 @@
 """SYNTHETIC frozen prices and year-end balances for the offline dashboard."""
 
-from datetime import date
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import runpy
 import sys
 
+import numpy as np
 import pytest
 import yaml
 
@@ -62,6 +63,66 @@ def test_benchmark_nets_same_day_flows(tmp_path, monkeypatch):
         assert account["clone_end"] == 75
         assert account["daily"]["working_capital"][-1][1] == 50
         assert len(account["daily"]["events"]) == 2
+
+
+def test_benchmark_exact_close_out_and_overdraft(tmp_path, monkeypatch):
+    # All three trades use the December close. 4,696,354 + 1,912,209 = 6,608,563 cents.
+    flows = [{"date": "2021-01-05", "amount": 46963.54},
+             {"date": "2021-01-12", "amount": 19122.09},
+             {"date": "2021-01-19", "amount": -66085.63}]
+    prices = {START: 269.4147, END: 269.4147}
+    data = dashboard(tmp_path, monkeypatch, {START: 0, END: 0}, prices, flows)
+    for account in data["ACC"].values():
+        assert account["clone_end"] == 0.0
+        assert "clone_end" not in account["issues"]
+        assert account["daily"]["working_capital"][-1][1] == 0.0
+
+    # Even a one-cent overdraft is real, including at a high price where
+    # that cent buys less than a billionth of a share.
+    flows[-1]["amount"] = -66085.64
+    for quote in (269.4147, 100_000_000):
+        data = dashboard(tmp_path, monkeypatch, {START: 0, END: 0},
+                         {START: quote, END: quote}, flows)
+        for account in data["ACC"].values():
+            assert account["clone_end"] is None
+            assert "withdrawal exceeds" in account["issues"]["clone_end"]
+
+
+def test_benchmark_validates_dates_capital_flows_and_quotes(tmp_path, monkeypatch):
+    data = dashboard(tmp_path, monkeypatch, {START: 0, END: 0}, {START: 10, END: 15})
+    curve = data["benchmark_curve"]
+    start, end = date.fromisoformat(START), date.fromisoformat(END)
+    day = date(2021, 1, 5)
+    # (10 + 20) / 10 × 15 = 45, even with NumPy integers.
+    prices = data["PX"]
+    prices[start] = np.int32(10)
+    assert curve(start, end, np.int32(10), [(day, np.int32(20))])[0][-1][1] == 45
+    for bad in (True, np.bool_(False), np.ma.masked, np.nan, np.inf, None,
+                timedelta(days=1), np.timedelta64(1, "ns"), datetime(2021, 1, 5),
+                np.datetime64("2021-01-05"), 1j, np.complex128(1), "bad"):
+        for args in ((bad, end, 10, []), (start, bad, 10, []),
+                     (start, end, bad, []), (start, end, 10, bad),
+                     (start, end, 10, [(bad, 10)]), (start, end, 10, [(day, bad)])):
+            with pytest.raises(ValueError, match="not available"):
+                curve(*args)
+        prices[start] = bad
+        with pytest.raises(ValueError, match="benchmark price"):
+            curve(start, end, 10, [])
+        prices[start] = 10
+    for invalid in ("", "bad", [(start, 10)], [(day,)], [(day, 10, 20)]):
+        with pytest.raises(ValueError, match="not available"):
+            curve(start, end, 10, invalid)
+
+
+def test_quoted_as_of_timestamp_uses_its_calendar_date(tmp_path, monkeypatch):
+    data = dashboard(tmp_path, monkeypatch, {START: 100, END: 120},
+                     {START: 10, END: 15}, as_of="2021-12-31 00:00:00")
+    assert data["DATA"]["meta"]["as_of"] == END
+    assert data["ACC"]["test"]["clone_end"] == 150
+    for bad in ("00:00:00", "2021-12-31 junk", "2021-12-31X12:00", 20211231):
+        with pytest.raises(ValueError):
+            dashboard(tmp_path, monkeypatch, {START: 100, END: 120},
+                      {START: 10, END: 15}, as_of=bad)
 
 
 def test_benchmark_nets_transfers_only_when_combined(tmp_path, monkeypatch):

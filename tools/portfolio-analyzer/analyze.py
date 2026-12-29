@@ -7,6 +7,7 @@ standard library and the repository's shared return calculations.
 import bisect
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
 import json
 import math
 from pathlib import Path
@@ -17,7 +18,7 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
-from assethold.returns import modified_dietz, time_weighted_return, xirr
+from assethold.returns import amount, modified_dietz, time_weighted_return, xirr
 
 
 def to_date(value):
@@ -30,19 +31,16 @@ def ms(day):
     return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() * 1000)
 
 
-def amount(value, label):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"not available: missing or invalid {label}") from None
-    if not math.isfinite(number):
-        raise ValueError(f"not available: non-finite {label}")
-    return number
-
-
 cfg_path = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "config.example.yaml"
 CFG = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-AS_OF = to_date(CFG["portfolio"]["as_of"])
+# PyYAML parses unquoted timestamps itself. Give quoted ISO timestamps
+# the same calendar date, without converting to a different time zone.
+as_of = CFG["portfolio"]["as_of"]
+if isinstance(as_of, str) and as_of[10:11] in ("T", " "):
+    as_of = datetime.fromisoformat(as_of)
+if not isinstance(as_of, (date, str)):
+    raise ValueError("not available: invalid report date")
+AS_OF = to_date(as_of)
 BENCH = CFG["benchmark"]["primary"]
 try:
     with (HERE / "benchmark_prices.json").open(encoding="utf-8") as file:
@@ -72,28 +70,44 @@ def price_at(day):
 
 
 def benchmark_curve(start, end, opening, flows):
-    """Replay opening capital and subsequent flows once, including both endpoints."""
-    # All flows on a date trade at the same close, including transfers between accounts.
-    by_day = defaultdict(list)
-    for day, cash in flows:
-        by_day[day].append(cash)
+    """Replay nonnegative capital and signed flows between two calendar dates.
 
-    shares = opening / price_at(start) if opening else 0.0
-    capital = opening
+    Amounts must be finite reals. Flow pairs (date, amount) follow the opening
+    date and include the end date. The opening balance already includes day one.
+    """
+    if type(start) is not date or type(end) is not date or start >= end:
+        raise ValueError("not available: invalid benchmark interval")
+    capital = Fraction(str(amount(opening, "opening balance")))
+    if capital < 0:
+        raise ValueError("not available: negative opening balance")
+    # Use the decimal amounts and closes as exact ratios. Rounding each trade
+    # to binary shares can leave a short position after an exact withdrawal.
+    if isinstance(flows, (str, bytes, dict)):
+        raise ValueError("not available: expected dated cash flows")
+    by_day = defaultdict(Fraction)
+    try:
+        for day, cash in flows:
+            if type(day) is not date or not start < day <= end:
+                raise ValueError("invalid flow date")
+            by_day[day] += Fraction(str(amount(cash, "cash flow")))
+    except (TypeError, ValueError):
+        raise ValueError("not available: invalid dated cash flow") from None
+
+    shares = capital / Fraction(str(price_at(start))) if capital else Fraction()
     curve, working = [], []
     dates = {d for d in PXD if start < d < end} | {start, end}
     for day in sorted(dates | by_day.keys()):
-        cash = math.fsum(by_day.get(day, ()))
+        cash = by_day.get(day)
         if cash:
-            shares += cash / price_at(day)
+            shares += cash / Fraction(str(price_at(day)))
             if shares < 0:
                 raise ValueError("not available: withdrawal exceeds benchmark value")
             capital += cash
         if day not in dates:
             continue
-        value = shares * price_at(day) if shares or day == end else 0.0
-        curve.append([ms(day), round(value, 2)])
-        working.append([ms(day), round(capital, 2)])
+        value = shares * Fraction(str(price_at(day))) if shares or day == end else Fraction()
+        curve.append([ms(day), float(round(value, 2))])
+        working.append([ms(day), float(round(capital, 2))])
     return curve, working
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
 import pandas as pd
@@ -15,8 +15,9 @@ try:
 except ImportError:
     yf = None  # type: ignore[assignment]
 
-from assethold.portfolio.ledger import require_price
+from assethold.portfolio.ledger import check_freshness, require_price
 from assethold.portfolio.positions import Position
+from assethold.returns import amount
 
 # Fidelity uses different ticker symbols than Yahoo Finance for some stocks.
 YAHOO_TICKER_MAP: dict[str, str] = {
@@ -47,9 +48,6 @@ class NewMoneySplit:
     allocations: list[tuple[str, float, int | None]]  # (symbol, dollars, shares)
 
 
-MAX_QUOTE_AGE_DAYS = 5  # Same window as the daily report's history request.
-
-
 def valid_price(price: float | None) -> bool:
     try:
         require_price(price)
@@ -59,20 +57,28 @@ def valid_price(price: float | None) -> bool:
 
 
 def quote_issue(quoted: date, as_of: date) -> str | None:
-    age = (as_of - quoted).days
-    if age < 0:
+    """Check two calendar dates against the ledger's quote age limit."""
+    if type(quoted) is not date or type(as_of) is not date:
+        return "invalid quote date"
+    if quoted > as_of:
         return "future quote"
-    if age > MAX_QUOTE_AGE_DAYS:
+    try:
+        check_freshness(quoted, as_of, "quote")
+    except ValueError:
         return "stale quote"
     return None
 
 
 def fetch_prices(symbols: list[str]) -> dict[str, float]:
-    """Fetch current market prices via yfinance.
+    """Fetch positive, finite closes for a list of nonblank ticker strings.
 
-    Returns dict mapping symbol -> last close price.  Symbols that fail
-    to fetch are silently omitted.
+    Compare dates in the bar's time zone, using local time for naive bars.
+    Omit symbols with missing, stale, future or invalid quotes.
     """
+    if not isinstance(symbols, list) or any(
+        not isinstance(sym, str) or not sym.strip() for sym in symbols
+    ):
+        raise ValueError("not available: invalid ticker list")
     if yf is None:
         raise ImportError("yfinance is required for live price fetching")
 
@@ -85,10 +91,11 @@ def fetch_prices(symbols: list[str]) -> dict[str, float]:
             yf_sym = YAHOO_TICKER_MAP.get(sym, sym)
             ticker = yf.Ticker(yf_sym)
             hist = ticker.history(period="5d")
-            if not hist.empty and not quote_issue(hist.index[-1].date(), date.today()):
-                price = float(hist["Close"].iloc[-1])
-                if valid_price(price):
-                    prices[sym] = price
+            if hist.empty:
+                continue
+            bar = hist.index[-1]
+            if not quote_issue(bar.date(), datetime.now(bar.tzinfo).date()):
+                prices[sym] = require_price(amount(hist["Close"].iloc[-1], "close"))
         except Exception:
             pass
     return prices

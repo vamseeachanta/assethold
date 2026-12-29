@@ -1,7 +1,9 @@
 """risk_metrics writes a screening_status summary (issue #29)."""
 
+from datetime import datetime, timedelta
 import json
 
+import numpy as np
 import pandas as pd
 
 from assethold.modules.risk_metrics.risk_metrics import RiskMetricsWorkflow
@@ -121,3 +123,49 @@ def test_risk_history_ends_before_requested_date(tmp_path):
     summary = _summary(tmp_path)
     assert summary["screening_status"] == "FAIL"
     assert "stale" in summary["details"]["reasons"][0]
+
+
+def test_invalid_weighted_column_writes_failure(tmp_path):
+    # SYNTHETIC only weighted columns must be present, numeric and complete.
+    cfg = _cfg(tmp_path, {"A": np.int32(1)})
+    for rows in ("bad\n0.1", "NaN\nNaN", "True\nFalse"):
+        (tmp_path / "returns.csv").write_text(f"A\n{rows}\n", encoding="utf-8")
+        RiskMetricsWorkflow().router(cfg)
+        summary = _summary(tmp_path)
+        assert summary["screening_status"] == "FAIL"
+        assert "not available" in summary["details"]["reasons"][0]
+    (tmp_path / "returns.csv").write_text(
+        "A,unused\n0.1,na\n0.2,na\n", encoding="utf-8"
+    )
+    RiskMetricsWorkflow().router(cfg)
+    assert _summary(tmp_path)["screening_status"] == "PASS"
+
+
+def test_drawdown_at_limit_ignores_only_roundoff(tmp_path):
+    # 100 -> 140 -> 112. 112 / 140 - 1 = -0.2, right on the limit.
+    cfg = _cfg(tmp_path, {"A": 1}, {"max_drawdown": -0.2})
+    for loss, status in (("-0.2", "PASS"), ("-0.20000001", "FLAG")):
+        (tmp_path / "returns.csv").write_text(f"A\n0.4\n{loss}\n", encoding="utf-8")
+        RiskMetricsWorkflow().router(cfg)
+        assert _summary(tmp_path)["screening_status"] == status
+
+
+def test_invalid_screen_inputs_and_weights_fail_closed(tmp_path):
+    from assethold.modules.risk_metrics.risk_metrics import screen
+
+    metrics = {"sharpe": np.int32(1), "max_drawdown": 0}
+    assert screen(metrics, {"min_sharpe": np.int32(1)})[0] == "PASS"
+    for bad in (True, np.bool_(True), np.ma.masked, np.nan, None, pd.NA, np.inf,
+                timedelta(days=1), np.timedelta64(1, "ns"), datetime(2021, 1, 1),
+                np.datetime64("2021-01-01"), 1j, np.complex128(1), "bad"):
+        for key in metrics:
+            status, details = screen({**metrics, key: bad})
+            assert status == "FAIL" and details[key] is None
+        for key in ("min_sharpe", "max_drawdown"):
+            assert screen(metrics, {key: bad})[0] == "FAIL"
+        invalid = {"weights": {"A": bad}, "risk_free_rate": bad, "as_of": bad}
+        for key, value in invalid.items():
+            cfg = _cfg(tmp_path, {"A": 1})
+            cfg["risk_metrics"][key] = value
+            RiskMetricsWorkflow().router(cfg)
+            assert _summary(tmp_path)["screening_status"] == "FAIL"

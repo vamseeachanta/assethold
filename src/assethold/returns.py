@@ -5,13 +5,36 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import date
 import math
+from numbers import Real
+
+
+def amount(value: object, label: str) -> float:
+    """Validate a finite real scalar and a nonempty diagnostic label."""
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("not available: invalid amount label")
+    # NumPy timedeltas register as integers. Check the scalar kind without
+    # making NumPy a dependency of the offline analyzer.
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if (isinstance(value, bool) or not isinstance(value, Real)
+            or kind not in (None, "i", "u", "f")):
+        raise ValueError(f"not available: missing or invalid {label}")
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise ValueError(f"not available: invalid {label}") from None
+    if not math.isfinite(number):
+        raise ValueError(f"not available: non-finite {label}")
+    return number
 
 
 def time_weighted_return(returns: Iterable[float]) -> float:
-    """Geometrically link complete, simple subperiod returns."""
-    periods = list(returns)
-    if not periods or any(r is None or not math.isfinite(r) for r in periods):
-        raise ValueError("not available: missing or non-finite period return")
+    """Link a nonempty iterable of finite, real simple returns."""
+    try:
+        periods = [amount(r, "period return") for r in returns]
+    except TypeError:
+        raise ValueError("not available: expected a series of returns") from None
+    if not periods:
+        raise ValueError("not available: missing period return")
     return math.prod(1.0 + r for r in periods) - 1.0
 
 

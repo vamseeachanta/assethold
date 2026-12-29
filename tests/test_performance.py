@@ -8,6 +8,7 @@ and an offline smoke test over cached OHLCV CSVs (VOO as SPY stand-in).
 
 All series are deterministic / hand-constructed. No network access.
 """
+from datetime import datetime, timedelta
 import math
 import os
 
@@ -53,6 +54,17 @@ def test_twr_refuses_missing_period():
     # 1.10 × unknown × 0.95 × 1.20 cannot establish a linked return.
     with pytest.raises(ValueError, match="not available"):
         time_weighted_return(r)
+
+
+def test_twr_refuses_invalid_inputs_consistently():
+    # A complete loss remains valid. Missing or non-real periods cannot be linked.
+    assert time_weighted_return([np.int32(-1)]) == -1.0
+    for bad in (None, pd.NA, np.nan, True, np.bool_(True), np.ma.masked, 1j,
+                np.complex128(0.1), timedelta(days=1), np.timedelta64(1, "ns"),
+                datetime(2021, 1, 1), np.datetime64("2021-01-01"), "bad"):
+        for periods in (bad, [0.1, bad]):
+            with pytest.raises(ValueError, match="not available"):
+                time_weighted_return(periods)
 
 
 def test_twr_empty_raises():

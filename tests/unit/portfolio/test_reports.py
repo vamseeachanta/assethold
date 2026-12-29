@@ -197,3 +197,38 @@ def test_missing_split_price_has_no_share_count():
     # SYNTHETIC 100 / unknown is undefined, even for a 100% split.
     split = reports.new_money_split(100, {"SYN": 1}, {})
     assert split.allocations == [("SYN", 100, None)]
+
+
+def test_live_quote_uses_exchange_day_and_ledger_freshness(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+
+    import numpy as np
+    import pandas as pd
+    from assethold.portfolio import allocation
+
+    # SYNTHETIC Jan 5 at 16:00 UTC is Jan 6 at 02:00 on this exchange.
+    now = datetime(2024, 1, 5, 16, tzinfo=timezone.utc)
+    exchange = timezone(timedelta(hours=10))
+    clock = Mock()
+    clock.now.side_effect = lambda tz: now.astimezone(tz)
+    monkeypatch.setattr(allocation, "datetime", clock, raising=False)
+    provider = Mock()
+    monkeypatch.setattr(allocation, "yf", provider)
+    for day, expected in ((6, {"SYN": 10}), (7, {}), (2, {"SYN": 10}), (1, {})):
+        stamp = pd.Timestamp(2024, 1, day, tz=exchange)
+        provider.Ticker.return_value.history.return_value = pd.DataFrame(
+            {"Close": [np.int32(10)]}, index=[stamp])
+        assert allocation.fetch_prices(["SYN"]) == expected
+    for bad in (True, np.bool_(True), np.ma.masked, np.nan, None, np.inf,
+                timedelta(days=1), np.timedelta64(1, "ns"), now,
+                np.datetime64("2021-01-01"), 1j, np.complex128(1), " "):
+        provider.Ticker.return_value.history.return_value = pd.DataFrame(
+            {"Close": [bad]}, index=[pd.Timestamp(2024, 1, 6, tz=exchange)],
+            dtype=object,
+        )
+        assert allocation.fetch_prices(["SYN"]) == {}
+        assert allocation.quote_issue(bad, now.date())
+        assert allocation.quote_issue(now.date(), bad)
+        with pytest.raises(ValueError):
+            allocation.fetch_prices([bad])
