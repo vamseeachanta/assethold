@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from assethold.modules.multifamily.multifamily_analysis import MultiFamily, MultiFamilyCharts
 from assethold.modules.multifamily.multifamily_stress import calculate_project, stress_project
@@ -11,7 +12,7 @@ from assethold.modules.multifamily.utilities import add_and_get_output_folder
 from assethold.modules.workflow_io import record_outputs, section, write_json
 
 
-def analyze_projects(config):
+def analyze_projects(config: dict[str, Any]) -> dict[str, Any]:
     """Keep failures local to a project and run each stress on untouched inputs."""
     if config.get("stale"):
         return {"status": "not available", "reason": "stale project inputs"}
@@ -27,7 +28,7 @@ def analyze_projects(config):
 
 
 class MultifamilyWorkflow:
-    def router(self, cfg):
+    def router(self, cfg: dict[str, Any]) -> dict[str, Any]:
         settings = section(cfg, "multifamily")
         path = write_json(settings["outputs"]["results_json"], analyze_projects(settings))
         return record_outputs(cfg, "multifamily", [path])

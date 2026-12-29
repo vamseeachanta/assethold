@@ -5,6 +5,7 @@
 import copy
 import itertools
 import math
+from collections.abc import Mapping
 from typing import Any
 
 from assethold.modules.multifamily.multifamily_analysis import MultiFamily
@@ -93,14 +94,16 @@ def _apply_percent_change(project: dict[str, Any], kind: str, percent: float) ->
     return 0
 
 
-def calculate_project(raw_project, changes=None):
+def calculate_project(
+    raw_project: object, changes: Mapping[str, float | None] | None = None
+) -> dict[str, Any]:
     """Start every case from raw inputs and discard partial results on failure."""
     if not isinstance(raw_project, dict):
         return {"status": "not available", "reason": "missing project inputs"}
     project = copy.deepcopy(raw_project)
     model = MultiFamily()
     try:
-        implied_change = 0
+        implied_change = 0.0
         for key, percent in (changes or {}).items():
             kind = SENSITIVITY_PARAMETERS[key]["kind"]
             if percent is None:
@@ -118,7 +121,7 @@ def calculate_project(raw_project, changes=None):
     return project
 
 
-def _metrics(project):
+def _metrics(project: dict[str, Any]) -> dict[str, Any]:
     if project.get("status") == "not available":
         return project
     return {
@@ -214,7 +217,9 @@ def run_stress_tests(config_filename: str = "multifamily_2.yaml", project_index:
     return stress_project(raw_project, calculate_project(raw_project), mode)
 
 
-def stress_project(raw_project, project, mode="one_way"):
+def stress_project(
+    raw_project: dict[str, Any], project: dict[str, Any], mode: str = "one_way"
+) -> dict[str, Any]:
     """Share the baseline and sensitivity engine with both workflow runners."""
     if project.get("status") == "not available":
         return project
