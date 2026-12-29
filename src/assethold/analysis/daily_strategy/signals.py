@@ -25,11 +25,15 @@ Position mode (from config):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+from datetime import date
+from math import fsum
 from typing import Any, Optional
 
 from assethold.analysis.daily_strategy.fetcher import MarketSnapshot
 from assethold.analysis.daily_strategy.loader import Position
+from assethold.portfolio.ledger import check_freshness, require_price
 
 # Score → signal label thresholds
 _THRESHOLDS = [
@@ -56,6 +60,27 @@ class PositionSignal:
     score: float           # [-1.0, +1.0]
     signal: str            # STRONG BUILD | BUILD | HOLD | TRIM | STRONG TRIM
     rationale: list[str] = field(default_factory=list)
+    accounts: tuple[Position, ...] = ()
+
+
+def account_signals(signals: list[PositionSignal]) -> dict[str, list[PositionSignal]]:
+    """Show each account's own quantity with the single portfolio-wide score."""
+    grouped: dict[str, list[PositionSignal]] = defaultdict(list)
+    for signal in signals:
+        for pos in signal.accounts or (signal.position,):
+            grouped[pos.account].append(replace(signal, position=pos))
+    return grouped
+
+
+def _combine(parts: list[Position]) -> Position:
+    if len(parts) == 1:
+        return parts[0]
+    shares = fsum(p.shares for p in parts)
+    basis = None
+    costs = [p.shares * p.avg_cost_basis for p in parts if p.avg_cost_basis is not None]
+    if shares and len(costs) == len(parts):
+        basis = fsum(costs) / shares
+    return Position("Combined", "", parts[0].ticker, shares, True, basis)
 
 
 @dataclass
@@ -155,27 +180,31 @@ class SignalEngine:
         snapshots: dict[str, Optional[MarketSnapshot]],
         portfolio_value: float = 0.0,
     ) -> list[PositionSignal]:
-        """
-        Score a list of positions, skipping non-tradeable ones.
-
-        Non-tradeable positions (employee account funds) are returned with a
-        HOLD signal and a note explaining why they are not scored.
-        """
-        results: list[PositionSignal] = []
+        """Score a combined ticker once, retaining the account view for reports."""
+        groups: dict[str, list[Position]] = defaultdict(list)
+        results = []
         for pos in positions:
-            snap = snapshots.get(pos.ticker)
-            if not pos.tradeable or snap is None:
-                results.append(
-                    PositionSignal(
-                        position=pos,
-                        snapshot=snap,  # type: ignore[arg-type]
-                        score=0.0,
-                        signal="HOLD",
-                        rationale=["Non-tradeable position — no market signal generated."],
-                    )
-                )
-                continue
-            results.append(self.score(pos, snap, portfolio_value))
+            if pos.tradeable:
+                groups[pos.ticker].append(pos)
+            else:
+                results.append(PositionSignal(
+                    position=pos,
+                    snapshot=None,  # type: ignore[arg-type]
+                    score=0.0, signal="HOLD",
+                    rationale=["Non-tradeable position — no market signal generated."],
+                ))
+        for ticker, parts in groups.items():
+            snap = snapshots.get(ticker)
+            if snap is None:
+                raise ValueError("not available: missing market price")
+            require_price(snap.current_price)
+            if snap.price_as_of is None:
+                raise ValueError("not available: missing price date")
+            check_freshness(snap.price_as_of, date.today(), "market price")
+            combined = _combine(parts)
+            signal = self.score(combined, snap, portfolio_value if combined.shares else 0.0)
+            signal.accounts = tuple(parts)
+            results.append(signal)
         return results
 
     # ------------------------------------------------------------------

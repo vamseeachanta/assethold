@@ -29,7 +29,8 @@ def _cfg(tmp_path, targets):
     return {"basename": "portfolio", "portfolio": {
         "data_dir": str(data),
         "targets": str(tmp_path / "targets.yml"),
-        "prices_as_of": "2026-01-02",
+        "as_of": "2026-01-06",
+        "prices_as_of": "2026-01-06",
         "prices": {"AAA": 10.0, "BBB": 10.0},
         "outputs": {
             "positions_csv": str(tmp_path / "out" / "positions.csv"),
@@ -53,7 +54,7 @@ def test_router_writes_report_with_an_input_file(tmp_path):
     page = report.read_text(encoding="utf-8")
     # Verdict, both tables, a symbol, the drift detail, the as-of date and the echoed input.
     assert "PASS" in page and "Positions" in page and "Allocation" in page
-    assert "AAA" in page and "max_abs_drift_pct" in page and "2026-01-02" in page
+    assert "AAA" in page and "max_abs_drift_pct" in page and "2026-01-06" in page
     assert "targets.yml" in page
     assert "<script" not in page and "https://" not in page
 

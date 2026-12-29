@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import sys
 from datetime import datetime
+from math import fsum
 from pathlib import Path
 
 from assethold.logging_config import setup_logging
@@ -141,14 +142,18 @@ def main(argv: list[str] | None = None) -> int:
     from assethold.analysis.daily_strategy.loader import _load_yaml, _default_config_path
 
     config_path = Path(args.config) if args.config else _default_config_path()
-    config = _load_yaml(config_path)
 
     # Load positions from Fidelity CSVs
     from assethold.analysis.daily_strategy.loader import FidelityLoader, ComparisonLoader
 
-    loader = FidelityLoader(config_path=config_path)
     try:
-        positions = loader.load()
+        config = _load_yaml(config_path)
+        loader = FidelityLoader(config=config.get("loader", {}))
+        ledger = loader.load_ledger()
+        positions = loader.positions(ledger)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     except FileNotFoundError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         print(
@@ -158,18 +163,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    if not positions:
-        print("No positions found in Fidelity data.", file=sys.stderr)
-        return 0
-
     # Account filter
     filter_map = {
         "individual": "individual - tod",
         "ira": "traditional ira",
     }
+    cash = fsum(ledger.cash_by_account.values())
     if args.accounts != "all":
         keyword = filter_map[args.accounts]
         positions = [p for p in positions if keyword in p.account.lower()]
+        rows = ledger.transactions
+        ids = set(rows.loc[rows.account.str.lower().str.contains(keyword), "account_id"])
+        cash = fsum(v for key, v in ledger.cash_by_account.items() if key in ids)
+
+    if not positions and not cash:
+        print("not available: no current positions", file=sys.stderr)
+        return 1
 
     # --compare flag / watchlist config
     comparison_mode = False
@@ -213,32 +222,29 @@ def main(argv: list[str] | None = None) -> int:
     # Re-key snapshots back to Fidelity tickers
     snapshots = {reverse_alias.get(t, t): s for t, s in snapshots_raw.items()}
 
-    failed = [t for t, s in snapshots.items() if s is None]
-    if failed:
-        print(f"WARNING: Could not fetch data for: {', '.join(failed)}", file=sys.stderr)
-
-    # Score positions
     from assethold.analysis.daily_strategy.signals import SignalEngine
-
-    engine = SignalEngine(config)
-    # Portfolio value excludes synthetic watchlist shares (shares=0)
-    total_value = 0.0
-    for p in tradeable:
-        snap = snapshots.get(p.ticker)
-        if snap is not None and p.shares > 0:
-            total_value += p.shares * snap.current_price
-    signals = engine.score_batch(positions, snapshots, portfolio_value=total_value)
-
-    # Sector exposure tracker
+    from assethold.portfolio.ledger import require_price
     from assethold.portfolio.sector_tracker import SectorTracker
 
-    sector_tracker = SectorTracker()
-    holdings_by_value: dict[str, float] = {}
-    for p in tradeable:
-        snap = snapshots.get(p.ticker)
-        if snap is not None and p.shares > 0:
-            holdings_by_value[p.ticker] = p.shares * snap.current_price
+    # Exclude watchlist rows and keep every account's share of each sector.
+    holdings_by_value: dict[str, float] = {"CASH": cash} if cash else {}
+    try:
+        for pos in tradeable:
+            if not pos.shares:
+                continue
+            snap = snapshots.get(pos.ticker)
+            price = require_price(snap.current_price if snap is not None else None)
+            value = pos.shares * price
+            holdings_by_value[pos.ticker] = holdings_by_value.get(pos.ticker, 0.0) + value
+        total_value = fsum(holdings_by_value.values())
+        if total_value <= 0:
+            raise ValueError("not available: no priced positions")
+        signals = SignalEngine(config).score_batch(positions, snapshots, portfolio_value=total_value)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
 
+    sector_tracker = SectorTracker()
     sector_breakdown = sector_tracker.build_breakdown(holdings_by_value)
     print(sector_tracker.format_table(sector_breakdown))
 
@@ -269,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
             report_date=report_date,
             changes=changes,
             sector_breakdown=sector_breakdown,
+            cash=cash,
         )
         print(f"\nMarkdown report: {md_path}")
 
@@ -281,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             report_date=report_date,
             changes=changes,
             comparison_mode=comparison_mode,
+            cash=cash,
         )
         print(f"HTML report:     {html_path}")
 

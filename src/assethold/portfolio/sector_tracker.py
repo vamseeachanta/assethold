@@ -20,7 +20,7 @@ Wire into daily strategy output via the render_sector_section() helper.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Optional
 
 try:
     import yfinance as yf  # type: ignore[import]
@@ -134,6 +134,8 @@ class SectorTracker:
     def build_breakdown(
         self,
         holdings: dict[str, float],
+        *,
+        sectors: Optional[dict[str, str]] = None,
     ) -> SectorBreakdown:
         """
         Build a full sector breakdown for a portfolio snapshot.
@@ -157,7 +159,14 @@ class SectorTracker:
         for ticker, value in holdings.items():
             if value <= 0:
                 continue
-            sector = self._get_sector(ticker)
+            if ticker == "CASH":
+                sector = "Cash"
+            elif sectors is None:
+                sector = self._get_sector(ticker)
+            else:
+                sector = sectors.get(ticker, "")
+                if not sector:
+                    raise ValueError("not available: missing sector classification")
             sector_values[sector] = sector_values.get(sector, 0.0) + value
 
         total_value = sum(sector_values.values())
