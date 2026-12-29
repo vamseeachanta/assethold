@@ -5,10 +5,10 @@ Produces a self-contained, interactive HTML report with Plotly charts.
 All CSS is inlined; Plotly.js is loaded from CDN.
 
 Report sections:
-  1. Executive Summary   — stat cards + signal changes + action priority
+  1. Executive Summary   — stat cards + signal changes + weight checks
   2. Technical Indicators — RSI & SMA bar charts
   3. Insider Sentiment    — table of insider trends
-  4. Fundamentals         — P/E, Fwd P/E, P/B, Beta, Div Yield, Analyst Rating
+  4. Fundamentals         — P/E, Fwd P/E, P/B, Beta, Div Yield
   5. Portfolio Breakdown  — per-account collapsible + pie chart
   6. Signal Details       — per-ticker deep-dive cards
 
@@ -24,27 +24,12 @@ from pathlib import Path
 from typing import Optional
 
 from assethold.analysis.daily_strategy.history import SignalChange
-from assethold.analysis.daily_strategy.signals import PositionSignal, account_signals
+from assethold.analysis.daily_strategy.report import ScoredRow, format_total, format_weight, report_rows
+from assethold.analysis.daily_strategy.signals import (
+    DISCLOSURE, LABELS, METHOD, SIGNAL_ORDER, PositionSignal, account_signals, neutral_label, portfolio_total,
+)
 
-# ------------------------------------------------------------------
-# Constants
-# ------------------------------------------------------------------
-
-_SIGNAL_ORDER = {
-    "STRONG BUILD": 0,
-    "BUILD": 1,
-    "HOLD": 2,
-    "TRIM": 3,
-    "STRONG TRIM": 4,
-}
-
-_SIGNAL_BADGE_COLOR = {
-    "STRONG BUILD": "#22c55e",   # green
-    "BUILD": "#4ade80",           # light green
-    "HOLD": "#3b82f6",            # blue
-    "TRIM": "#f97316",            # orange
-    "STRONG TRIM": "#ef4444",     # red
-}
+_SIGNAL_BADGE_COLOR = dict(zip(LABELS, ("#164e63", "#0e7490", "#475569", "#6d28d9", "#4c1d95")))
 
 _INSIDER_BADGE_COLOR = {
     "BULLISH": "#22c55e",
@@ -110,17 +95,16 @@ class DailyStrategyHtmlReport:
             Complete HTML string.
         """
         date = report_date or datetime.today()
-        tradeable = [s for s in signals if s.position.tradeable and s.snapshot is not None]
-
-        total_value = cash + sum(
-            s.position.shares * s.snapshot.current_price for s in tradeable
-        )
+        tradeable, notes = report_rows(signals)
+        total_value = portfolio_total(signals, cash)
+        unavailable = "".join(f"<p>{note}</p>" for note in notes)
 
         html_parts: list[str] = [
             self._head(date),
             self._body_open(),
             self._header(date, total_value),
-            self._section_summary(tradeable, total_value, changes),
+            unavailable,
+            self._section_summary(tradeable, total_value, changes, bool(unavailable)),
             self._section_technical(tradeable),
             self._section_insider(tradeable),
             self._section_fundamentals(tradeable),
@@ -129,7 +113,7 @@ class DailyStrategyHtmlReport:
         if comparison_mode:
             html_parts.append(self._section_comparison_matrix(tradeable))
         else:
-            html_parts.append(self._section_portfolio(signals, tradeable, total_value, cash))
+            html_parts.append(self._section_portfolio(signals, total_value, cash))
 
         html_parts.append(self._section_signal_details(tradeable, total_value))
         html_parts.append(self._footer())
@@ -248,11 +232,6 @@ class DailyStrategyHtmlReport:
             font-weight: 600;
             color: white;
         }}
-        .badge-build   {{ background: #22c55e; }}
-        .badge-hold    {{ background: #3b82f6; }}
-        .badge-trim    {{ background: #f97316; }}
-        .badge-strong-build {{ background: #16a34a; }}
-        .badge-strong-trim  {{ background: #dc2626; }}
         .badge-bullish  {{ background: #22c55e; }}
         .badge-bearish  {{ background: #ef4444; }}
         .badge-mixed    {{ background: #f59e0b; }}
@@ -305,12 +284,13 @@ class DailyStrategyHtmlReport:
     # Header
     # ------------------------------------------------------------------
 
-    def _header(self, date: datetime, total_value: float) -> str:
+    def _header(self, date: datetime, total_value: float | None) -> str:
         return f"""
     <div class="report-header">
         <h1>Daily Portfolio Strategy</h1>
+        <p>{DISCLOSURE}</p>
         <p><strong>Date:</strong> {date.strftime('%Y-%m-%d')}</p>
-        <p><strong>Portfolio value:</strong> ${total_value:,.2f}</p>
+        <p><strong>Portfolio value:</strong> {format_total(total_value)}</p>
         <p><strong>Generated:</strong> {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
     </div>"""
 
@@ -320,40 +300,31 @@ class DailyStrategyHtmlReport:
 
     def _section_summary(
         self,
-        tradeable: list[PositionSignal],
-        total_value: float,
+        tradeable: list[ScoredRow],
+        total_value: float | None,
         changes: Optional[list[SignalChange]],
+        incomplete: bool,
     ) -> str:
-        builds = sum(1 for s in tradeable if "BUILD" in s.signal)
-        trims = sum(1 for s in tradeable if "TRIM" in s.signal)
-
-        # Biggest single-day mover by score magnitude
-        biggest = ""
-        if tradeable:
-            top = max(tradeable, key=lambda s: abs(s.score))
-            biggest = f"{top.position.ticker} ({top.score:+.3f})"
+        below = sum(s.signal in LABELS[:2] for s in tradeable)
+        above = sum(s.signal in LABELS[-2:] for s in tradeable)
 
         stat_grid = f"""
         <div class="stat-grid">
             <div class="stat-card">
                 <div class="stat-label">Portfolio Value</div>
-                <div class="stat-value">${total_value:,.0f}</div>
+                <div class="stat-value">{format_total(total_value)}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-label">Positions</div>
+                <div class="stat-label">Scored positions</div>
                 <div class="stat-value">{len(tradeable)}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-label">Build Signals</div>
-                <div class="stat-value">{builds}</div>
+                <div class="stat-label">Below recent levels</div>
+                <div class="stat-value">{below}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-label">Trim Signals</div>
-                <div class="stat-value">{trims}</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-label">Highest Score</div>
-                <div class="stat-value" style="font-size:1.1em">{biggest or "—"}</div>
+                <div class="stat-label">Above recent levels</div>
+                <div class="stat-value">{above}</div>
             </div>
         </div>"""
 
@@ -363,8 +334,8 @@ class DailyStrategyHtmlReport:
             if changes:
                 rows = "".join(
                     f"<tr><td>{c.ticker}</td>"
-                    f"<td>{c.prev_signal}</td>"
-                    f"<td>{c.curr_signal}</td>"
+                    f"<td>{neutral_label(c.prev_signal)}</td>"
+                    f"<td>{neutral_label(c.curr_signal)}</td>"
                     f"<td>{'↑' if c.improved else '↓'} "
                     f"{c.prev_score:+.3f} → {c.curr_score:+.3f}</td></tr>"
                     for c in changes
@@ -377,29 +348,32 @@ class DailyStrategyHtmlReport:
             </thead>
             <tbody>{rows}</tbody>
         </table>"""
+            elif incomplete:
+                changes_html = "<p>Changes not available for positions with missing scores.</p>"
             else:
                 changes_html = "<p style='color:#718096;margin-top:12px'>No signal changes since last run.</p>"
 
-        # Action priority table (sorted by signal strength)
-        sorted_sigs = sorted(tradeable, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2))
-        priority_rows = "".join(
+        # Sort by price level.
+        sorted_sigs = sorted(tradeable, key=lambda s: SIGNAL_ORDER.get(s.signal, 2))
+        price_rows = "".join(
             f"<tr>"
             f"<td><strong>{s.position.ticker}</strong></td>"
             f"<td>{self._signal_badge(s.signal)}</td>"
             f"<td>{s.score:+.3f}</td>"
             f"<td>${s.snapshot.current_price:,.2f}</td>"
-            f"<td>{(s.position.shares * s.snapshot.current_price / total_value * 100):.1f}%</td>"
+            f"<td>{format_weight(s.position.shares * s.snapshot.current_price, total_value)}</td>"
+            f"<td>{s.weight_status}</td>"
             f"</tr>"
             for s in sorted_sigs
         )
-        priority_table = f"""
-        <h3 style="margin-top:20px">Action Priority</h3>
+        price_table = f"""
+        <h3 style="margin-top:20px">Price levels and weight limits</h3>
         <table>
             <thead>
                 <tr><th>Ticker</th><th>Signal</th><th>Score</th>
-                    <th>Price</th><th>Weight</th></tr>
+                    <th>Price</th><th>Weight</th><th>Weight rule</th></tr>
             </thead>
-            <tbody>{priority_rows}</tbody>
+            <tbody>{price_rows}</tbody>
         </table>"""
 
         return f"""
@@ -407,37 +381,27 @@ class DailyStrategyHtmlReport:
         <h2>1. Executive Summary</h2>
         {stat_grid}
         {changes_html}
-        {priority_table}
+        {price_table}
     </div>"""
 
     # ------------------------------------------------------------------
     # Section 2: Technical Indicators
     # ------------------------------------------------------------------
 
-    def _section_technical(self, tradeable: list[PositionSignal]) -> str:
+    def _section_technical(self, tradeable: list[ScoredRow]) -> str:
         rows = sorted(tradeable, key=lambda s: s.position.ticker)
         tickers = [s.position.ticker for s in rows]
 
-        def pct_from_sma(s: PositionSignal, sma: Optional[float]) -> Optional[float]:
-            if sma is None or sma == 0:
-                return None
+        def pct_from_sma(s: ScoredRow, sma: float) -> float:
             return (s.snapshot.current_price - sma) / sma * 100
 
-        # Table
         table_rows = "".join(
-            f"<tr>"
-            f"<td><strong>{s.position.ticker}</strong></td>"
-            f"<td>{s.snapshot.rsi_14:.1f}" if s.snapshot.rsi_14 is not None else "<td>N/A"
-            f"</td>"
-            f"<td>{pct_from_sma(s, s.snapshot.sma_50):+.1f}%"
-            if pct_from_sma(s, s.snapshot.sma_50) is not None else "<td>N/A"
-            f"</td>"
-            f"<td>{pct_from_sma(s, s.snapshot.sma_200):+.1f}%"
-            if pct_from_sma(s, s.snapshot.sma_200) is not None else "<td>N/A"
-            f"</td>"
-            f"<td>{s.snapshot.pct_from_52w_low:.0f}%</td>"
-            f"<td>{self._trend_badge(s)}</td>"
-            f"</tr>"
+            f"<tr><td><strong>{s.position.ticker}</strong></td>"
+            f"<td>{s.inputs.rsi:.1f}</td>"
+            f"<td>{pct_from_sma(s, s.inputs.sma_50):+.1f}%</td>"
+            f"<td>{pct_from_sma(s, s.inputs.sma_200):+.1f}%</td>"
+            f"<td>{s.inputs.range_pct:.0f}%</td>"
+            f"<td>{self._signal_badge(s.signal)}</td></tr>"
             for s in rows
         )
 
@@ -451,10 +415,10 @@ class DailyStrategyHtmlReport:
         </table>"""
 
         # RSI bar chart
-        rsi_values = [s.snapshot.rsi_14 if s.snapshot.rsi_14 is not None else 50.0 for s in rows]
+        rsi_values = [s.inputs.rsi for s in rows]
         rsi_colors = [
-            "#ef4444" if (v is not None and v > 70) else
-            "#22c55e" if (v is not None and v < 30) else
+            "#ef4444" if v > 70 else
+            "#22c55e" if v < 30 else
             "#667eea"
             for v in rsi_values
         ]
@@ -475,7 +439,7 @@ class DailyStrategyHtmlReport:
 
         # % from SMA-50 chart
         sma50_pcts = [
-            pct if (pct := pct_from_sma(s, s.snapshot.sma_50)) is not None else 0.0
+            pct_from_sma(s, s.inputs.sma_50)
             for s in rows
         ]
         sma50_colors = ["#22c55e" if v < 0 else "#f97316" for v in sma50_pcts]
@@ -502,12 +466,12 @@ class DailyStrategyHtmlReport:
     # Section 3: Insider Sentiment
     # ------------------------------------------------------------------
 
-    def _section_insider(self, tradeable: list[PositionSignal]) -> str:
+    def _section_insider(self, tradeable: list[ScoredRow]) -> str:
         rows = sorted(tradeable, key=lambda s: s.position.ticker)
         table_rows = []
         for s in rows:
             insider = getattr(s.snapshot, "insider_trend", None)
-            if insider is None:
+            if insider is None or insider.trend == "N/A":
                 row = (
                     f"<tr><td><strong>{s.position.ticker}</strong></td>"
                     f"<td>{self._insider_badge('N/A')}</td>"
@@ -541,7 +505,7 @@ class DailyStrategyHtmlReport:
     # Section 4: Fundamentals
     # ------------------------------------------------------------------
 
-    def _section_fundamentals(self, tradeable: list[PositionSignal]) -> str:
+    def _section_fundamentals(self, tradeable: list[ScoredRow]) -> str:
         rows = sorted(tradeable, key=lambda s: s.position.ticker)
 
         def fmt_float(v: Optional[float], decimals: int = 2, suffix: str = "") -> str:
@@ -557,7 +521,6 @@ class DailyStrategyHtmlReport:
             f"<td>{fmt_float(s.snapshot.price_to_book, 2)}</td>"
             f"<td>{fmt_float(getattr(s.snapshot, 'beta', None), 2)}</td>"
             f"<td>{fmt_float(getattr(s.snapshot, 'dividend_yield', None), 2, '%') if getattr(s.snapshot, 'dividend_yield', None) is not None else 'N/A'}</td>"
-            f"<td>{getattr(s.snapshot, 'analyst_rating', None) or 'N/A'}</td>"
             f"</tr>"
             for s in rows
         )
@@ -568,7 +531,7 @@ class DailyStrategyHtmlReport:
         <table>
             <thead>
                 <tr><th>Ticker</th><th>P/E (TTM)</th><th>Fwd P/E</th>
-                    <th>P/B</th><th>Beta</th><th>Div Yield</th><th>Analyst Rating</th></tr>
+                    <th>P/B</th><th>Beta</th><th>Div Yield</th></tr>
             </thead>
             <tbody>{table_rows}</tbody>
         </table>
@@ -581,15 +544,13 @@ class DailyStrategyHtmlReport:
     def _section_portfolio(
         self,
         all_signals: list[PositionSignal],
-        tradeable: list[PositionSignal],
-        total_value: float,
-        cash: float = 0.0,
+        total_value: float | None,
+        cash: float,
     ) -> str:
         by_account = account_signals(all_signals)
 
         account_sections = []
         for account, acct_sigs in sorted(by_account.items()):
-            acct_tradeable = [s for s in acct_sigs if s.position.tradeable and s.snapshot is not None]
             rows = "".join(
                 f"<tr>"
                 f"<td><strong>{s.position.ticker}</strong></td>"
@@ -598,7 +559,8 @@ class DailyStrategyHtmlReport:
                 f"<td>${s.position.shares * s.snapshot.current_price:,.2f}</td>"
                 f"<td>{self._signal_badge(s.signal)}</td>"
                 f"</tr>"
-                for s in sorted(acct_tradeable, key=lambda x: _SIGNAL_ORDER.get(x.signal, 2))
+                for s in sorted(acct_sigs, key=lambda x: SIGNAL_ORDER.get(x.signal, 2))
+                if s.position.tradeable and s.snapshot is not None
             )
             account_sections.append(f"""
         <details open>
@@ -612,12 +574,18 @@ class DailyStrategyHtmlReport:
         </details>""")
 
         # Pie chart: weight distribution across tradeable positions
-        labels = [s.position.ticker for s in tradeable]
-        values = [s.position.shares * s.snapshot.current_price for s in tradeable]
-        if cash:
-            labels.append("Cash")
-            values.append(cash)
-        pie_chart = self._pie_chart("portfolio_pie", labels, values, "Portfolio Weight Distribution")
+        pie_chart = ""
+        if total_value:
+            labels, values = [], []
+            for sig in all_signals:
+                if not sig.position.tradeable or not sig.position.shares or sig.snapshot is None:
+                    continue
+                labels.append(sig.position.ticker)
+                values.append(sig.position.shares * sig.snapshot.current_price)
+            if cash:
+                labels.append("Cash")
+                values.append(cash)
+            pie_chart = self._pie_chart("portfolio_pie", labels, values, "Portfolio Weight Distribution")
 
         return f"""
     <div class="section">
@@ -631,18 +599,16 @@ class DailyStrategyHtmlReport:
     # Section 5b: Comparison Matrix (comparison mode)
     # ------------------------------------------------------------------
 
-    def _section_comparison_matrix(self, tradeable: list[PositionSignal]) -> str:
-        sorted_sigs = sorted(tradeable, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2))
+    def _section_comparison_matrix(self, tradeable: list[ScoredRow]) -> str:
+        sorted_sigs = sorted(tradeable, key=lambda s: SIGNAL_ORDER.get(s.signal, 2))
         table_rows = "".join(
             f"<tr>"
             f"<td><strong>{s.position.ticker}</strong></td>"
             f"<td>{self._signal_badge(s.signal)}</td>"
             f"<td>{s.score:+.3f}</td>"
             f"<td>${s.snapshot.current_price:,.2f}</td>"
-            f"<td>{s.snapshot.rsi_14:.1f}" if s.snapshot.rsi_14 is not None else "<td>N/A"
-            f"</td>"
-            f"<td>{s.snapshot.pe_ratio:.1f}" if s.snapshot.pe_ratio is not None else "<td>N/A"
-            f"</td>"
+            f"<td>{s.inputs.rsi:.1f}</td>"
+            f"<td>{format(s.snapshot.pe_ratio, '.1f') if s.snapshot.pe_ratio is not None else 'N/A'}</td>"
             f"<td>{self._insider_badge(getattr(getattr(s.snapshot, 'insider_trend', None), 'trend', 'N/A'))}</td>"
             f"</tr>"
             for s in sorted_sigs
@@ -680,10 +646,10 @@ class DailyStrategyHtmlReport:
     # ------------------------------------------------------------------
 
     def _section_signal_details(
-        self, tradeable: list[PositionSignal], total_value: float
+        self, tradeable: list[ScoredRow], total_value: float | None
     ) -> str:
         seen: set[str] = set()
-        sorted_sigs = sorted(tradeable, key=lambda s: _SIGNAL_ORDER.get(s.signal, 2))
+        sorted_sigs = sorted(tradeable, key=lambda s: SIGNAL_ORDER.get(s.signal, 2))
         cards = []
         for s in sorted_sigs:
             if s.position.ticker in seen:
@@ -691,7 +657,7 @@ class DailyStrategyHtmlReport:
             seen.add(s.position.ticker)
             snap = s.snapshot
             pos = s.position
-            weight = pos.shares * snap.current_price / total_value * 100 if total_value > 0 else 0
+            weight = format_weight(pos.shares * snap.current_price, total_value)
 
             rationale_items = "".join(f"<li>{note}</li>" for note in s.rationale)
 
@@ -711,7 +677,7 @@ class DailyStrategyHtmlReport:
                 <span class="signal-card-ticker">{pos.ticker}</span>
                 {self._signal_badge(s.signal)}
                 <span class="signal-card-price">
-                    Score: {s.score:+.3f} | ${snap.current_price:,.2f} | Weight: {weight:.1f}%
+                    Score: {s.score:+.3f} | ${snap.current_price:,.2f} | Portfolio weight: {weight} | Weight rule — {s.weight_status}
                 </span>
             </div>
             <ul class="signal-card-rationale">{rationale_items}</ul>
@@ -729,11 +695,9 @@ class DailyStrategyHtmlReport:
     # ------------------------------------------------------------------
 
     def _footer(self) -> str:
-        return """
+        return f"""
     <div class="footer">
-        <p>Signals: weighted composite of RSI momentum (25%), 52-week position (20%),
-           price vs SMA-50 (20%), price vs SMA-200 (15%), insider trend (10%),
-           portfolio weight drift (10%). P/E sector comparison deferred to v2.</p>
+        <p>{METHOD}</p>
         <p style="margin-top:6px;color:#a0aec0">
             Market data from Yahoo Finance (yfinance). Prices delayed.
             For informational purposes only — not financial advice.
@@ -807,10 +771,3 @@ class DailyStrategyHtmlReport:
     def _insider_badge(self, trend: str) -> str:
         color = _INSIDER_BADGE_COLOR.get(trend, "#94a3b8")
         return f"<span class='badge' style='background:{color}'>{trend}</span>"
-
-    def _trend_badge(self, s: PositionSignal) -> str:
-        signal = s.signal
-        color = _SIGNAL_BADGE_COLOR.get(signal, "#94a3b8")
-        icon = {"STRONG BUILD": "▲▲", "BUILD": "▲", "HOLD": "—",
-                "TRIM": "▼", "STRONG TRIM": "▼▼"}.get(signal, "")
-        return f"<span class='badge' style='background:{color}'>{icon}</span>"
