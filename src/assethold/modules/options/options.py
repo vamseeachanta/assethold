@@ -48,8 +48,8 @@ class OptionsWorkflow:
         filtered = filter_option_chain(
             calls,
             days_to_expiry=days_to_expiry,
-            min_days_to_expiry=int(filters.get("min_days_to_expiry", 0)),
-            min_premium=float(filters.get("min_premium_per_share", filters.get("min_premium", 0.0))),
+            min_days_to_expiry=filters.get("min_days_to_expiry", 0),
+            min_premium=filters.get("min_premium_per_share", filters.get("min_premium", 0.0)),
             max_delta=filters.get("max_delta"),
         )
         if not has_shares(settings.get("shares")):

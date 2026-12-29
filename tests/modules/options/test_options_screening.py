@@ -121,3 +121,21 @@ def test_missing_price_cannot_produce_per_share_returns(tmp_path):
     summary = _summary(tmp_path / "out/summary.json")
     assert summary["screening_status"] == "NOT_AVAILABLE"
     assert "current_price" in summary["details"]["reasons"][0]
+
+
+def test_quote_on_the_floor_passes(tmp_path):
+    # (0.01 + 0.09) / 2 = 0.05 exactly in decimal: one row and PASS.
+    cfg = _cfg(tmp_path, {"min_premium_per_share": 0.05})
+    pd.DataFrame({"strike": [520.0], "lastPrice": [9.0], "bid": [0.01], "ask": [0.09],
+                  "delta": [0.3]}).to_csv(cfg["options"]["chain_csv"], index=False)
+    OptionsWorkflow().router(cfg)
+    summary = _summary(tmp_path / "out" / "summary.json")
+    assert summary["screening_status"] == "PASS"
+    assert summary["details"] == {"opportunity_count": 1, "reasons": []}
+
+
+def test_nan_floor_is_not_available(tmp_path):
+    OptionsWorkflow().router(_cfg(tmp_path, {"min_premium_per_share": float("nan")}))
+    summary = _summary(tmp_path / "out" / "summary.json")
+    assert summary["screening_status"] == "NOT_AVAILABLE"
+    assert summary["details"]["reasons"] == ["not available: invalid min_premium"]

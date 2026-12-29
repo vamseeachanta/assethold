@@ -17,12 +17,16 @@ analyse_covered_calls           -- top-level entry: holdings → ranked table
 # Standard library
 import logging
 from datetime import date
-from math import isfinite
+from decimal import Decimal
+from math import isfinite, nan
 from typing import Any, Dict, List, Optional
 
 # Third-party
 import pandas as pd
 import yfinance as yf
+
+# Local
+from assethold.returns import amount
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +121,29 @@ def has_shares(shares: Any) -> bool:
         return False
 
 
+def _cell(value: Any) -> float:
+    """Read one quote: a finite real number, or numeric text; NaN otherwise."""
+    if isinstance(value, str):
+        value = pd.to_numeric(value.strip(), errors="coerce")
+    try:
+        return amount(value, "quote")
+    except ValueError:
+        return nan
+
+
 def _numeric(calls: pd.DataFrame, column: str) -> pd.Series:
+    """Return *column* as finite floats; refused or missing entries are NaN.
+
+    Booleans, complex, datetime and timedelta values, masked entries and
+    malformed text are refused, as are infinities.
+    """
     if column not in calls:
         return pd.Series(index=calls.index, dtype=float)
-    values = pd.to_numeric(calls[column], errors="coerce")
+    values = calls[column]
+    if values.dtype.kind in "iuf":
+        values = values.astype(float)
+    else:
+        values = values.map(_cell).astype(float)
     return values.where(values.abs() < float("inf"))
 
 
@@ -130,6 +153,39 @@ def _premium_per_share(calls: pd.DataFrame) -> pd.Series:
     last = _numeric(calls, "lastPrice")
     midpoint = (bid + ask) / 2
     return midpoint.where((bid > 0) & (ask > 0), last.where(last > 0))
+
+
+def _meets_floor(calls: pd.DataFrame, min_premium: float) -> pd.Series:
+    """Test each premium against the floor without binary rounding.
+
+    A midpoint passes when bid + ask >= 2 x floor in decimal, so a quote
+    exactly on the floor (0.67 / 0.69 against 0.68) is kept. The last
+    trade fallback is one parsed number and is compared directly.
+    """
+    bid, ask = _numeric(calls, "bid"), _numeric(calls, "ask")
+    last = _numeric(calls, "lastPrice")
+    two_floor = 2 * Decimal(str(min_premium))
+
+    def row(b: float, a: float, l: float) -> bool:
+        if b > 0 and a > 0:
+            return Decimal(str(b)) + Decimal(str(a)) >= two_floor
+        return bool(l > 0 and l >= min_premium)
+
+    return pd.Series(
+        [row(b, a, l) for b, a, l in zip(bid, ask, last)],
+        index=calls.index, dtype=bool,
+    )
+
+
+def _limit(value: Any, label: str, whole: bool = False) -> Optional[float]:
+    """Return a finite, nonnegative limit, or None when it is refused."""
+    try:
+        number = amount(value, label)
+    except ValueError:
+        return None
+    if number < 0 or (whole and not number.is_integer()):
+        return None
+    return number
 
 
 def filter_option_chain(
@@ -152,28 +208,61 @@ def filter_option_chain(
         days_to_expiry < min_days_to_expiry.
     min_premium:
         Minimum premium per share, using the reported midpoint or last trade.
+        A midpoint exactly on the floor is kept (compared in decimal).
     max_delta:
         Maximum absolute delta. Missing deltas cannot satisfy the limit.
+
+    Accepted inputs: ``calls_df`` is a DataFrame (else TypeError).
+    ``days_to_expiry`` is a finite whole real number; ``min_days_to_expiry``,
+    ``min_premium`` and ``max_delta`` are finite, nonnegative real numbers
+    (``min_days_to_expiry`` whole; ``max_delta`` may be None). Booleans,
+    None, NaN, infinities, complex, datetime, timedelta, masked and text
+    values are refused: the result is empty with a "not available: invalid
+    ..." reason. Quote cells that are refused count as missing.
     """
-    if days_to_expiry <= 0:
+    if not isinstance(calls_df, pd.DataFrame):
+        raise TypeError("calls_df must be a pandas DataFrame")
+    invalid = []
+    try:
+        days = amount(days_to_expiry, "days_to_expiry")
+    except ValueError:
+        days = None
+    if days is None or not days.is_integer():
+        invalid.append("days_to_expiry")
+    floor = _limit(min_premium, "min_premium")
+    min_days = _limit(min_days_to_expiry, "min_days_to_expiry", whole=True)
+    if min_days is None:
+        invalid.append("min_days_to_expiry")
+    if floor is None:
+        invalid.append("min_premium")
+    delta_limit = None
+    if max_delta is not None:
+        delta_limit = _limit(max_delta, "max_delta")
+        if delta_limit is None:
+            invalid.append("max_delta")
+    if invalid:
+        refused = calls_df.iloc[:0].copy()
+        refused.attrs["reason"] = "not available: invalid " + ", ".join(invalid)
+        return refused
+    if days <= 0:
         expired = calls_df.iloc[:0].copy()
         expired.attrs["reason"] = "not available: expired option chain"
         return expired
-    if days_to_expiry < min_days_to_expiry:
+    if days < min_days:
         return calls_df.iloc[:0].copy()
 
     premium = _premium_per_share(calls_df)
-    mask = premium >= min_premium
+    mask = _meets_floor(calls_df, floor)
     reasons = []
     if calls_df.empty:
         reasons.append("empty option chain")
     if premium.isna().any():
         reasons.append("missing premium per share")
-    if max_delta is not None:
+    if delta_limit is not None:
         delta = _numeric(calls_df, "delta")
         if delta.isna().any():
             reasons.append("missing delta for max_delta limit")
-        mask &= delta.abs() <= max_delta
+        mask &= delta.abs() <= delta_limit
 
     filtered = calls_df.loc[mask].copy()
     if reasons:
