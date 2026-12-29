@@ -28,6 +28,15 @@ class Holding:
     approvals_verified: bool = False
 
 
+def evidence_is_current(age_days: int, max_age_days: int) -> bool:
+    return 0 <= age_days <= max_age_days
+
+
+def check_currency(currency: str) -> None:
+    if len(currency) != 3 or not currency.isalpha() or not currency.isupper():
+        raise ValueError("Use an uppercase currency code")
+
+
 def compare(rows: list[Holding], *, today: date, years: int, rate: float) -> list[dict]:
     """Return annual cash carry and incremental NPV versus selling today.
 
@@ -45,11 +54,10 @@ def compare(rows: list[Holding], *, today: date, years: int, rate: float) -> lis
     for row in rows:
         if row.kind not in {"land", "building", "equity", "development"}:
             raise ValueError("Unknown asset or scenario type")
-        if len(row.currency) != 3 or not row.currency.isalpha() or not row.currency.isupper():
-            raise ValueError("Use an uppercase currency code")
+        check_currency(row.currency)
         issues = []
         age = (today - row.as_of).days
-        if age < 0 or age > row.max_age_days or not row.source.strip():
+        if not evidence_is_current(age, row.max_age_days) or not row.source.strip():
             issues.append("refresh evidence")
         if row.kind == "development" and not (
             row.land_control_verified is True and row.approvals_verified is True

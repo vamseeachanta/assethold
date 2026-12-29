@@ -33,9 +33,11 @@ def test_portfolio_row_has_result_descriptor_and_market_as_of():
     assert row["market_data_as_of"] == "2026-06-27"
 
 
-def test_all_eight_rows_valid_at_v2():
+def test_registered_rows_valid_at_v2():
     rows = _registry()["workflows"]
-    assert len(rows) == 8
+    ids = {row["id"] for row in rows}
+    assert len(ids) == len(rows) == 9
+    assert "keep-or-sell-offline" in ids
     for row in rows:
         assert row.get("id")
         assert row.get("basename")
@@ -54,3 +56,11 @@ def test_lookup_row_for_cfg_by_basename():
     row = runner.lookup_row_for_cfg({"basename": "portfolio"})
     assert row is not None and row["id"] == "portfolio-offline"
     assert runner.lookup_row_for_cfg({}) is None
+
+
+def test_comparison_never_inherits_example_assumptions():
+    row = runner.resolve_registry_row("keep-or-sell-offline")
+    params = {"portfolio": {"keep_or_sell": {"date": "2026-01-01"}}}
+    cfg = runner.build_cfg(row, params)
+    assert cfg["portfolio"]["keep_or_sell"] == {"date": "2026-01-01"}
+    assert "data_as_of" not in cfg["Analysis"]

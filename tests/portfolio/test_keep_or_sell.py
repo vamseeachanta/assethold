@@ -1,0 +1,167 @@
+"""SYNTHETIC examples. Rates in the expected columns are percentage points."""
+from datetime import date
+from pathlib import Path
+
+import pytest
+import yaml
+
+from assethold.modules.asset_value.projection import project
+from assethold.portfolio.keep_or_sell import keep_or_sell
+
+
+@pytest.fixture
+def spec():
+    source = Path("examples/workflows/keep-or-sell/input.yml")
+    return yaml.safe_load(source.read_text(encoding="utf-8"))["portfolio"]["keep_or_sell"]
+
+
+@pytest.mark.parametrize("index,key,penalty,today,first,end,nominal,real,difference", [
+    (0, "base", None, 90915, 1700, 144317.59, 6.6204, 4.0199, 27351.11),
+    (0, "bad", None, 90915, 1700, 82795.60, 1.0169, -1.4469, -24506.52),
+    (1, "base", 0, 50000, 1710, 50000, 3.4200, 0.8976, -2719.95),
+    (1, "base", .015, 49250, 1710, 50000, 3.6013, 1.0744, -1852.68),
+    (2, "base", None, 20000, 456, 20000, 2.2800, -.2146, -3226.43),
+    (2, "bad", None, 20000, 0, 20000, 0, -2.4390, -7503.32),
+    (3, "base", None, 487500, 23480, 843923.22, 10.3721, 7.6801, 370176),
+])
+def test_reference_and_break_even(spec, index, key, penalty, today, first, end, nominal, real, difference):
+    h = spec["holdings"][index]
+    spec["holdings"] = [h]
+    if penalty is not None:
+        h["penalty_today"] = penalty
+    case = keep_or_sell(spec)["rows"][0][key]
+    assert round(case["sold_today"], 2) == today
+    assert round(case["annual_cash"][0], 2) == first
+    assert round(case["cash_at_end"], 2) == end
+    assert round(case["yearly_return"] * 100, 4) == nominal
+    assert round(case["real_return"] * 100, 4) == real
+    assert round(case["keep_minus_sell"], 2) == difference
+    spec["other_use"]["rate"] = case["break_even"]
+    assert keep_or_sell(spec)["rows"][0][key]["keep_minus_sell"] == pytest.approx(0, abs=1e-7)
+
+
+def test_bad_building_multiple_sign_changes(spec):
+    result = keep_or_sell(spec)
+    assert result["ranked"] and [r["name"] for r in result["rows"]] == ["Building", "Stock", "Deposit", "Cash"]
+    case = result["rows"][0]["bad"]
+    assert case["sold_today"] == 487500
+    assert case["annual_cash"][0] == 8280
+    assert [round(v, 2) for v in case["annual_cash"][7:]] == [-44.96, -1557.07, -3265.49]
+    assert round(case["cash_at_end"], 2) == 540543.48
+    assert round(case["loan_left"], 2) == 219745.05
+    assert round(case["keep_minus_sell"], 2) == -109372.14
+    # The desk's root fits to quoted precision, but the sign rule suppresses it.
+    factor = 1.016624
+    pv = sum(c / factor**t for t, c in enumerate(case["annual_cash"], 1)) + case["cash_at_end"] / factor**10
+    assert pv == pytest.approx(487500, abs=3)
+    assert round((factor / 1.025 - 1) * 100, 4) == -.8172
+    assert case["yearly_return"] is case["real_return"] is case["break_even"] is None
+    assert "No single return" in case["reason"]
+
+
+def test_loss_partial_recapture_and_early_payoff(spec):
+    h = spec["holdings"][3]
+    spec.update(holdings=[h], years=2)
+    h.update(value=650000, debt=10000, loan_payment=36000, loan_rate=.05)
+    h["base"].update(price_growth=-.2, income=0, costs=5000, cost_growth=0)
+    case = keep_or_sell(spec)["rows"][0]["base"]
+    # Today's 17,500 gain is all recapture. No tax credit on later losses.
+    assert case["sold_today"] == 617500 - 10000 - 17500 * .25
+    assert case["annual_cash"] == [-15500, -5000]
+    assert case["loan_left"] == 0
+    assert case["cash_at_end"] == pytest.approx(650000 * .8**2 * .95)
+    assert case["yearly_return"] < 0
+
+
+@pytest.mark.parametrize("debt", [887500, 900000])
+def test_nonpositive_proceeds(spec, debt):
+    spec["holdings"][3].update(debt=debt, loan_payment=60000)
+    result = keep_or_sell(spec)
+    assert not result["ranked"]
+    case = result["rows"][3]["base"]
+    assert case["sold_today"] <= 0 and "zero or negative" in case["reason"]
+    assert case["real_return"] is case["yearly_return"] is case["break_even"] is None
+    assert case["keep_minus_sell"] is not None
+
+
+@pytest.mark.parametrize("key,value,issue", [
+    ("bad", None, "bad case"), ("gain_tax", None, "gain tax"), ("source", " ", "source"),
+    ("days_to_cash", None, "days to cash"), ("as_of", "2026-01-01", "stale"),
+    ("as_of", date(2026, 12, 30), "after the valuation"), ("penalty_today", None, "penalty today"),
+])
+def test_one_incomplete_holding_removes_ranking(spec, key, value, issue):
+    spec["holdings"][1][key] = value
+    result = keep_or_sell(spec)
+    assert not result["ranked"]
+    assert [r["name"] for r in result["rows"]] == ["Stock", "Deposit", "Cash", "Building"]
+    assert sum(r["base"] is not None for r in result["rows"]) == 3
+    row = result["rows"][1]
+    assert row["base"] is row["bad"] is None and issue in " ".join(row["issues"])
+
+
+@pytest.mark.parametrize("field,missing", [("inflation", "rate"), ("other_use", "source")])
+def test_missing_common_input(spec, field, missing):
+    spec[field].pop(missing)
+    result = keep_or_sell(spec)
+    assert not result["ranked"]
+    for row in result["rows"]:
+        assert row["base"] is row["bad"] is None
+        assert field.replace("_", " ") + " " + missing in " ".join(row["issues"])
+
+
+@pytest.mark.parametrize("key,value", [
+    ("value", True), ("income_tax", float("nan")), ("selling_cost", float("inf")),
+    ("loan_rate", -.01), ("gain_tax", 1.1), ("tax_basis", "40000"), ("debt", date(2026, 1, 1)),
+    ("days_to_cash", 1.5), ("currency", "EUR"), ("name", " cash "),
+])
+def test_reject_invalid_input(spec, key, value):
+    spec["holdings"][0][key] = value
+    with pytest.raises(ValueError):
+        keep_or_sell(spec)
+
+
+def test_projection_uses_only_price_and_current_horizon(spec):
+    fixture = Path("tests/modules/asset_value/fixtures/synthetic_inputs.yml")
+    projection = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    projection["costs"] = {"default": {"fee_fraction_per_yr": .3}}
+    row = next(r for r in project(projection) if r["asset_class"] == "equities" and r["scenario"] == "base")
+    stock = spec["holdings"][0]
+    spec.update(years=4, holdings=[stock])
+    stock["base"].pop("price_growth")
+    stock["base"]["projection"] = row
+    case = keep_or_sell(spec)["rows"][0]["base"]
+    nominal = 1.015 * (30 / 18)**(-1 / 4) * 1.025
+    assert case["price_growth"] == pytest.approx(nominal - 1)
+    assert case["cash_at_end"] == pytest.approx(99900 * nominal**4 * .85 + 6000)
+    assert case["annual_cash"][0] == 1700
+    row.pop("price_vs_anchor_pct")
+    assert "price gap" in keep_or_sell(spec)["rows"][0]["issues"][0]
+    stock["base"]["price_growth"] = 0
+    with pytest.raises(ValueError, match="only one"):
+        keep_or_sell(spec)
+
+
+@pytest.mark.parametrize("years", [True, 0, 1.5, 101, "10"])
+def test_whole_years_only(spec, years):
+    spec["years"] = years
+    with pytest.raises(ValueError, match="whole years"):
+        keep_or_sell(spec)
+
+
+def test_penalty_cannot_reduce_sale_tax(spec):
+    deposit = spec["holdings"][1]
+    spec.update(holdings=[deposit], years=1)
+    deposit.update(tax_basis=40000, gain_tax=.15, penalty_today=.015)
+    case = keep_or_sell(spec)["rows"][0]["base"]
+    assert case["sold_today"] == 50000 - 1500 - 750
+    assert case["cash_at_end"] == 50000 - 1500
+
+
+def test_no_cash_inflow_and_zero_inflation(spec):
+    h = spec["holdings"][2]
+    spec.update(years=1, holdings=[h])
+    spec["inflation"]["rate"] = spec["other_use"]["rate"] = 0
+    h["base"].update(income=0, costs=20000)
+    row = keep_or_sell(spec)["rows"][0]
+    assert row["base"]["real_return"] is None and "no positive" in row["base"]["reason"]
+    assert row["bad"]["real_return"] == row["bad"]["keep_minus_sell"] == 0

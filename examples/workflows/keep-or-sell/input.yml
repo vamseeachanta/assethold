@@ -1,0 +1,98 @@
+# SYNTHETIC. All amounts, rates, dates and sources are invented.
+basename: portfolio
+Analysis:
+  result_folder: examples/workflows/keep-or-sell/outputs
+  file_name: keep-or-sell-run
+  data_as_of: &day "2026-12-29"
+portfolio:
+  outputs:
+    summary_json: examples/workflows/keep-or-sell/outputs/summary.json
+    report_html: examples/workflows/keep-or-sell/outputs/report.html
+  keep_or_sell:
+    synthetic: true
+    date: *day
+    years: 10
+    inflation: {rate: 0.025, source: SYNTHETIC price assumptions, as_of: *day, max_age_days: 30}
+    other_use: {rate: 0.04, source: SYNTHETIC after-tax alternative, as_of: *day, max_age_days: 30}
+    holdings:
+      - name: Stock
+        kind: stock
+        currency: USD
+        source: SYNTHETIC stock and tax assumptions
+        as_of: *day
+        max_age_days: 3
+        days_to_cash: 2
+        value: 100000
+        tax_basis: 40000
+        selling_cost: 0.001
+        debt: 0
+        loan_rate: 0
+        loan_payment: 0
+        depreciation_taken: 0
+        yearly_depreciation: 0
+        income_tax: 0.15
+        gain_tax: 0.15
+        recapture_tax: 0
+        base: {income: 2000, income_growth: 0.05, costs: 0, cost_growth: 0, price_growth: 0.05}
+        bad: {income: 2000, income_growth: 0, costs: 0, cost_growth: 0, price_growth: -0.01}
+      - name: Deposit
+        kind: deposit
+        currency: USD
+        source: SYNTHETIC fixed rate and tax assumptions
+        as_of: *day
+        max_age_days: 30
+        days_to_cash: 1
+        value: 50000
+        tax_basis: 50000
+        selling_cost: 0
+        penalty_today: 0
+        debt: 0
+        loan_rate: 0
+        loan_payment: 0
+        depreciation_taken: 0
+        yearly_depreciation: 0
+        income_tax: 0.24
+        gain_tax: 0
+        recapture_tax: 0
+        base: {income: 2250, income_growth: 0, costs: 0, cost_growth: 0, price_growth: 0}
+        bad: {income: 2250, income_growth: 0, costs: 0, cost_growth: 0, price_growth: 0}
+      - name: Cash
+        kind: cash
+        currency: USD
+        source: SYNTHETIC interest and tax assumptions
+        as_of: *day
+        max_age_days: 7
+        days_to_cash: 0
+        value: 20000
+        tax_basis: 20000
+        selling_cost: 0
+        debt: 0
+        loan_rate: 0
+        loan_payment: 0
+        depreciation_taken: 0
+        yearly_depreciation: 0
+        income_tax: 0.24
+        gain_tax: 0
+        recapture_tax: 0
+        base: {income: 600, income_growth: 0, costs: 0, cost_growth: 0, price_growth: 0}
+        bad: {income: 0, income_growth: 0, costs: 0, cost_growth: 0, price_growth: 0}
+      - name: Building
+        kind: property
+        currency: USD
+        source: SYNTHETIC rent, costs, loan and tax assumptions
+        as_of: *day
+        max_age_days: 30
+        days_to_cash: 120
+        value: 1000000
+        tax_basis: 700000
+        selling_cost: 0.05
+        debt: 400000
+        loan_rate: 0.055
+        loan_payment: 36000
+        depreciation_taken: 100000
+        yearly_depreciation: 20000
+        income_tax: 0.24
+        gain_tax: 0.15
+        recapture_tax: 0.25
+        base: {income: 110000, income_growth: 0.03, costs: 45000, cost_growth: 0.03, price_growth: 0.025}
+        bad: {income: 95000, income_growth: 0.01, costs: 50000, cost_growth: 0.04, price_growth: -0.01}
