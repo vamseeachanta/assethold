@@ -1,6 +1,6 @@
 # daily_strategy.yaml
 
-The daily Build/Hold/Trim report (`python -m assethold.analysis.daily_strategy`) reads one YAML file. The committed `config/daily_strategy.example.yaml` holds fictional values. Real targets belong in a private copy, never in this repository.
+The daily price and weight report (`python -m assethold.analysis.daily_strategy`) reads one YAML file. The committed `config/daily_strategy.example.yaml` holds fictional values. Real targets belong in a private copy, never in this repository.
 
 ## Which file is read
 
@@ -28,17 +28,17 @@ The Fidelity exports are read from the first of: the `data_dir` argument, `loade
 | `loader.employee_account_patterns` | list | `EMPLOYEE INV` | Substrings of the Account field that mark a non-tradeable plan account. No market data is fetched for it, and a blank symbol is replaced by the description. |
 | `ticker_aliases` | mapping | empty | Fidelity symbol to Yahoo Finance symbol, used only when fetching data. |
 | `scoring` | mapping | empty | Signal and cache settings (rows below). |
-| `scoring.rsi_oversold` | number | 30 | RSI at or below which the RSI sub-signal is a full build. |
-| `scoring.rsi_overbought` | number | 70 | RSI at or above which the RSI sub-signal is a full trim. |
+| `scoring.rsi_oversold` | number | 30 | RSI at or below which the RSI term reaches its positive limit. |
+| `scoring.rsi_overbought` | number | 70 | RSI at or above which the RSI term reaches its negative limit. |
 | `scoring.sma_history_days` | integer | 252 | Trading days of price history fetched. |
 | `scoring.info_cache_ttl_hours` | integer | 24 | Life of the fundamentals sidecar (see [market-data caches](yfinance-cache.md)). |
-| `scoring.price_cache_ttl_hours` | integer | 4 | Price-cache TTL passed to `StockDataSource`. |
+| `scoring.price_cache_ttl_hours` | integer | 4 | TTL passed to `StockDataSource`. The daily CSV has its own four-day buffer. |
 | `scoring.intraday_ttl_minutes` | integer | 15 | Price-cache life with `--intraday` during the NYSE regular session. |
 | `watchlist` | list | empty | Tickers analysed beside the positions with zero shares and no weight signal. `--compare` replaces it for one run. |
 | `targets` | mapping | empty | Per-ticker settings, keyed by symbol (rows below). |
-| `targets.<TICKER>.mode` | `managed` or `trim_only` | `managed` | `trim_only` suppresses build sub-signals and caps the score at 0. |
-| `targets.<TICKER>.target_weight` | percent | none | Managed positions: drift from this weight drives the weight sub-signal. |
-| `targets.<TICKER>.max_weight` | percent | none | `trim_only` positions: a weight above this gives a trim sub-signal. |
+| `targets.<TICKER>.mode` | `managed` or `trim_only` | `managed` | Legacy setting. The mode does not change the price score or weight checks. |
+| `targets.<TICKER>.target_weight` | percent | none | Compare the combined weight across selected accounts with this target. |
+| `targets.<TICKER>.max_weight` | percent | none | Flag a combined weight above this limit independently of the price score. |
 
 Table 1: keys of `daily_strategy.yaml`. The example file sets `loader.employee_account_patterns` to two fictional patterns; the code default is the one shown here.
 
