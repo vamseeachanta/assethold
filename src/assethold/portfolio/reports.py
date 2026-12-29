@@ -19,10 +19,10 @@ from assethold.portfolio.allocation import (
     new_money_split,
     valid_price,
 )
-from assethold.portfolio.ingest import load_all_csvs, load_config
+from assethold.portfolio.ingest import load_config
+from assethold.portfolio.ledger import Ledger
 from assethold.portfolio.positions import (
     buying_cadence,
-    compute_positions,
     dividend_summary,
     positions_to_dataframe,
 )
@@ -62,18 +62,17 @@ def generate_report(
     legacy_config = config.get("legacy_positions", {})
     split_config = config.get("new_money_split", {})
 
-    # Ingest all transactions.
-    txns = load_all_csvs(data_dir, config=config)
-
-    # Compute positions.
-    positions = compute_positions(txns)
+    ledger = Ledger.load(data_dir, config)
+    txns = ledger.transactions
+    positions = ledger.positions()
     pos_df = positions_to_dataframe(positions)
 
-    # Fetch live prices for all held symbols.
-    held_symbols = [sym for sym, pos in positions.items() if pos.shares > 0]
+    held_symbols = [sym for sym, pos in positions.items() if pos.shares > 0 and sym != "CASH"]
     if new_money and new_money > 0:
-        held_symbols = sorted(set(held_symbols) | set(split_config))
-    prices = fetch_prices(held_symbols)
+        held_symbols = sorted((set(held_symbols) | set(split_config)) - {"CASH"})
+    prices = fetch_prices(held_symbols) if held_symbols else {}
+    if "CASH" in positions or "CASH" in split_config:
+        prices["CASH"] = 1.0
 
     # Compute allocation.
     alloc_rows = compute_allocation(
@@ -83,9 +82,9 @@ def generate_report(
         trim_threshold_pct=config.get("trim_rules", {}).get("threshold_pct", 5.0),
     )
 
-    unavailable = next((row.signal for row in alloc_rows if row.current_pct is None), None)
     if not alloc_rows:
-        unavailable = "not available: no priced holdings"
+        return "not available: no priced positions"
+    unavailable = next((row.signal for row in alloc_rows if row.current_pct is None), None)
 
     lines: list[str] = []
     now = datetime.now()
@@ -260,8 +259,11 @@ def main() -> None:
     )
 
     args = parser.parse_args()
-    report = generate_report(args.data_dir, args.config, args.new_money)
-    print(report)
+    try:
+        print(generate_report(args.data_dir, args.config, args.new_money))
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

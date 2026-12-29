@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 import csv
-import io
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -31,12 +30,6 @@ NORMALIZED_COLUMNS = [
     "amount",
     "settlement_date",
 ]
-
-# Old-format header starts with these columns (no Account Number).
-_OLD_HEADER_PREFIX = ("Run Date", "Account", "Action")
-
-# New-format header has Account Number in position 2.
-_NEW_HEADER_PREFIX = ("Run Date", "Account", "Account Number")
 
 # Lines starting with these are Fidelity footer disclaimers.
 _FOOTER_MARKERS = (
@@ -79,16 +72,6 @@ def load_config(config_path: Optional[Path] = None) -> dict:
     return config
 
 
-def _detect_format(header_row: list[str]) -> str:
-    """Return 'old' or 'new' based on header columns."""
-    stripped = [c.strip() for c in header_row]
-    if len(stripped) >= 3 and tuple(stripped[:3]) == _NEW_HEADER_PREFIX:
-        return "new"
-    if len(stripped) >= 3 and tuple(stripped[:3]) == _OLD_HEADER_PREFIX:
-        return "old"
-    raise ValueError(f"Unrecognized CSV header: {stripped[:5]}")
-
-
 def _is_footer_line(line: str) -> bool:
     """True if this line is part of the Fidelity disclaimer footer."""
     stripped = line.strip()
@@ -121,99 +104,6 @@ def _parse_date(val: str) -> Optional[datetime]:
         return None
 
 
-def parse_csv(filepath: Path) -> pd.DataFrame:
-    """Parse a single Fidelity CSV export into a normalized DataFrame.
-
-    Handles both old format (2020-2021, Quantity before Price) and new format
-    (2022+, Account Number column, Price before Quantity).  Strips BOM, blank
-    lines, and footer disclaimers.
-    """
-    text = filepath.read_text(encoding="utf-8-sig")  # strips BOM
-    lines = text.splitlines()
-
-    # Find the header line (skip leading blank lines).
-    header_idx = None
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("Run Date"):
-            header_idx = i
-            break
-
-    if header_idx is None:
-        raise ValueError(f"No header row found in {filepath}")
-
-    # Filter out footer lines.
-    data_lines = []
-    for line in lines[header_idx:]:
-        if _is_footer_line(line) and not line.strip().startswith("Run Date"):
-            continue
-        data_lines.append(line)
-
-    reader = csv.reader(io.StringIO("\n".join(data_lines)))
-    header = next(reader)
-    fmt = _detect_format(header)
-
-    rows = []
-    for raw_row in reader:
-        if not raw_row or all(c.strip() == "" for c in raw_row):
-            continue
-        # Skip footer lines that slipped through.
-        if _is_footer_line(",".join(raw_row)):
-            continue
-
-        if fmt == "old":
-            # Old: Run Date, Account, Action, Symbol, Description, Type,
-            #      Quantity, Price, Commission, Fees, Accrued Interest, Amount,
-            #      Settlement Date
-            row = _pad(raw_row, 13)
-            rows.append({
-                "run_date": _parse_date(row[0]),
-                "account": row[1].strip().strip('"'),
-                "account_number": _extract_account_number_old(row[1]),
-                "action": row[2].strip(),
-                "symbol": row[3].strip(),
-                "description": row[4].strip(),
-                "type": row[5].strip(),
-                "price": _clean_numeric(row[7]),
-                "quantity": _clean_numeric(row[6]),
-                "commission": _clean_numeric(row[8]),
-                "fees": _clean_numeric(row[9]),
-                "accrued_interest": _clean_numeric(row[10]),
-                "amount": _clean_numeric(row[11]),
-                "settlement_date": _parse_date(row[12]) if len(row) > 12 else None,
-            })
-        else:
-            # New: Run Date, Account, Account Number, Action, Symbol,
-            #      Description, Type, Price, Quantity, Commission, Fees,
-            #      Accrued Interest, Amount, Settlement Date
-            row = _pad(raw_row, 14)
-            rows.append({
-                "run_date": _parse_date(row[0]),
-                "account": row[1].strip().strip('"'),
-                "account_number": row[2].strip().strip('"'),
-                "action": row[3].strip(),
-                "symbol": row[4].strip(),
-                "description": row[5].strip(),
-                "type": row[6].strip(),
-                "price": _clean_numeric(row[7]),
-                "quantity": _clean_numeric(row[8]),
-                "commission": _clean_numeric(row[9]),
-                "fees": _clean_numeric(row[10]),
-                "accrued_interest": _clean_numeric(row[11]),
-                "amount": _clean_numeric(row[12]),
-                "settlement_date": _parse_date(row[13]) if len(row) > 13 else None,
-            })
-
-    df = pd.DataFrame(rows, columns=NORMALIZED_COLUMNS)
-    df["source_file"] = filepath.name
-    return df
-
-
-def _pad(row: list[str], length: int) -> list[str]:
-    """Pad a row to a minimum length with empty strings."""
-    return row + [""] * max(0, length - len(row))
-
-
 def _extract_account_number_old(account_field: str) -> str:
     """Extract account number from old-format Account field.
 
@@ -231,9 +121,9 @@ def classify_action(action: str) -> str:
     'transfer', 'other'.
     """
     upper = action.upper().strip()
-    if "YOU BOUGHT" in upper:
+    if "YOU BOUGHT" in upper or "PURCHASE INTO CORE ACCOUNT" in upper:
         return "buy"
-    if "YOU SOLD" in upper:
+    if "YOU SOLD" in upper or "REDEMPTION FROM CORE ACCOUNT" in upper:
         return "sell"
     if "DIVIDEND" in upper and "REINVESTMENT" not in upper:
         return "dividend"
@@ -246,6 +136,150 @@ def classify_action(action: str) -> str:
     return "other"
 
 
+# Fidelity's two layouts differ in column order and the Account Number field.
+_NUMERIC = ("quantity", "price", "commission", "fees", "accrued_interest", "amount")
+_DEFAULT_SWEEPS = {"SPAXX", "QPIGQ", "FCASH", "FDRXX", "CASH"}
+
+
+def _headers(config: dict) -> dict[str, str]:
+    names = {key: key.replace("_", " ").title() for key in NORMALIZED_COLUMNS}
+    names.update(config.get("columns", {}))
+    return {label.removesuffix(" ($)"): key for key, label in names.items()}
+
+
+def normalize_rows(raw: pd.DataFrame, config: dict) -> pd.DataFrame:
+    """Map either Fidelity layout or configured headers to the ledger schema."""
+    fields = _headers(config)
+    raw = raw.rename(
+        columns=lambda name: fields.get(name.strip().removesuffix(" ($)"), name)
+    )
+    required = {"run_date", "account", "action", "amount"}
+    if not required.issubset(raw):
+        missing = ", ".join(sorted(required.difference(raw)))
+        raise ValueError(f"not available: missing CSV columns {missing}")
+    df = raw.reindex(columns=NORMALIZED_COLUMNS).astype("string").fillna("")
+    for key in NORMALIZED_COLUMNS:
+        df[key] = df[key].str.strip()
+    if "account_number" not in raw:
+        df["account_number"] = df["account"].map(_extract_account_number_old)
+    for key in _NUMERIC:
+        df[key] = df[key].map(_clean_numeric).astype(float)
+    for key in ("run_date", "settlement_date"):
+        df[key] = pd.to_datetime(df[key], format="%m/%d/%Y", errors="coerce")
+    return df
+
+
+def parse_csv(filepath: Path, *, config: Optional[dict] = None) -> pd.DataFrame:
+    """Read a Fidelity export, including BOM, preamble and disclaimer handling."""
+    config = config or {}
+    lines = filepath.read_text(encoding="utf-8-sig").splitlines()
+    fields = _headers(config)
+    header = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if fields.get(line.split(",")[0].strip().strip('"')) == "run_date"
+        ),
+        None,
+    )
+    if header is None:
+        raise ValueError("not available: missing Fidelity CSV header")
+    reader = csv.reader(line for line in lines[header:] if not _is_footer_line(line))
+    names = next(reader)
+    rows = [dict(zip(names, row)) for row in reader if any(c.strip() for c in row)]
+    if not rows:
+        raise ValueError("not available: empty Fidelity export")
+    raw = pd.DataFrame.from_records(rows, columns=names)
+    df = normalize_rows(raw, config)
+    df["source_file"] = filepath.name
+    df["new_format"] = "account_number" in {fields.get(c.strip()) for c in names}
+    # The last trade can be years older than a freshly downloaded statement.
+    downloaded = next(
+        (line for line in lines if line.strip().startswith("Date downloaded")), None
+    )
+    if downloaded:
+        match = re.search(r"\d{1,2}/\d{1,2}/\d{4}", downloaded)
+        stamp = _parse_date(match.group()) if match else None
+        if stamp is None:
+            raise ValueError("not available: invalid download date")
+        df["export_date"] = stamp.date()
+    else:
+        df["export_date"] = date.fromtimestamp(filepath.stat().st_mtime)
+    return df
+
+
+def prepare_transactions(df: pd.DataFrame, config: dict) -> pd.DataFrame:
+    """Classify transactions before matching rows across exports."""
+    df = df.copy()
+    if df.run_date.isna().any():
+        raise ValueError("not available: missing or invalid run date")
+    if df.account.eq("").any() or df.action.eq("").any():
+        raise ValueError("not available: missing account or action")
+    df["account_id"] = df.account_number.where(df.account_number.ne(""), df.account)
+    patterns = config.get("employee_account_patterns", ["EMPLOYEE INV"])
+    plan = os.environ.get("ASSETHOLD_EMPLOYER_PLAN_ACCOUNT")
+    if plan:
+        patterns = [*patterns, plan]
+    df["employee"] = df.account.map(
+        lambda a: any(p.upper() in a.upper() for p in patterns)
+    )
+    fund = df.employee & df.symbol.eq("")
+    df.loc[fund, "symbol"] = df.loc[fund, "description"]
+
+    df["action_type"] = df.action.map(classify_action)
+    for kind in ("buy", "sell"):
+        prefixes = tuple(p.upper() for p in config.get(f"{kind}_action_prefixes", []))
+        selected = df.action.str.upper().str.startswith(prefixes)
+        df.loc[selected & df.action_type.ne("reinvestment"), "action_type"] = kind
+
+    sweeps = _DEFAULT_SWEEPS.union(
+        config.get("money_market_symbols", []), config.get("skip_tickers", [])
+    )
+    df["sweep"] = df.symbol.str.upper().isin(
+        sweeps
+    ) | df.action.str.upper().str.contains("CORE ACCOUNT", regex=False)
+    return df
+
+
+def load_exports(
+    paths: list[Path], *, config: dict, prefer_new_format: bool = True
+) -> pd.DataFrame:
+    """Return the multiset union of exports, retaining repeated fills within a file."""
+    if not paths:
+        raise FileNotFoundError("not available: No CSV files found")
+    frames = []
+    for index, path in enumerate(paths):
+        try:
+            frame = parse_csv(path, config=config)
+        except (OSError, UnicodeError, csv.Error) as exc:
+            raise ValueError("not available: unreadable Fidelity export") from exc
+        frame["_file"] = index
+        frames.append(frame)
+    df = prepare_transactions(pd.concat(frames, ignore_index=True), config)
+    # Keep coverage even if every row in the newest download is a duplicate.
+    df["export_date"] = df.groupby("account_id").export_date.transform("max")
+    key = [
+        "run_date",
+        "account_id",
+        "symbol",
+        "action_type",
+        "quantity",
+        "price",
+        "amount",
+    ]
+    # Distinct unclassified actions or cash movements must not collide.
+    df["_action"] = df.action.str.upper().where(
+        df.action_type.isin(["other", "transfer"]) | df.symbol.eq(""), ""
+    )
+    key.append("_action")
+    df["_occurrence"] = df.groupby([*key, "_file"], dropna=False, sort=False).cumcount()
+    if prefer_new_format:
+        df = df.sort_values("new_format", ascending=False, kind="stable")
+    df = df.drop_duplicates([*key, "_occurrence"])
+    df = df.drop(columns=["_file", "_action", "_occurrence", "new_format"])
+    return df.sort_values("run_date", kind="stable").reset_index(drop=True)
+
+
 def load_all_csvs(
     data_dir: Path,
     *,
@@ -253,57 +287,14 @@ def load_all_csvs(
     config: Optional[dict] = None,
     prefer_new_format: bool = True,
 ) -> pd.DataFrame:
-    """Load and merge all Fidelity CSV files from a directory.
-
-    Deduplicates transactions that appear in both old-format (YYYY.csv) and
-    new-format (date-range) files for the same year.
-
-    Args:
-        data_dir: Directory containing Fidelity CSV exports.
-        exclude_money_market: Drop money-market symbol rows.
-        config: Loaded targets.yaml dict (for money market symbol list).
-        prefer_new_format: When duplicates exist, keep the new-format version.
-
-    Returns:
-        Deduplicated DataFrame of all transactions, sorted by run_date.
-    """
-    csv_files = sorted(data_dir.glob("*.csv"))
-    if not csv_files:
-        raise FileNotFoundError(f"No CSV files found in {data_dir}")
-
-    frames = []
-    for fp in csv_files:
-        try:
-            df = parse_csv(fp)
-            if not df.empty:
-                frames.append(df)
-        except (ValueError, UnicodeDecodeError) as exc:
-            print(f"Warning: skipping {fp.name}: {exc}")
-
-    if not frames:
-        raise ValueError(f"No parseable CSV files in {data_dir}")
-
-    combined = pd.concat(frames, ignore_index=True)
-    # Drop rows that are entirely NA (from empty CSV sections).
-    combined = combined.dropna(how="all")
-
-    # Add action classification.
-    combined["action_type"] = combined["action"].apply(classify_action)
-
-    # Deduplicate: same date + account_number + symbol + amount = same txn.
-    dedup_cols = ["run_date", "account_number", "symbol", "amount"]
-    before = len(combined)
-    combined = combined.drop_duplicates(subset=dedup_cols, keep="last")
-    dupes_dropped = before - len(combined)
-    if dupes_dropped > 0:
-        print(f"Deduplicated: dropped {dupes_dropped} duplicate transactions")
-
-    # Exclude money-market symbols.
+    """Load a directory. By default expose sweep rows as CASH, retaining their amounts."""
+    if not data_dir.is_dir():
+        raise FileNotFoundError("not available: Fidelity data directory not found")
+    df = load_exports(
+        sorted(data_dir.glob("*.csv")),
+        config=load_config() if config is None else config,
+        prefer_new_format=prefer_new_format,
+    )
     if exclude_money_market:
-        if config is None:
-            config = load_config()
-        mm_symbols = set(config.get("money_market_symbols", []))
-        combined = combined[~combined["symbol"].isin(mm_symbols)]
-
-    combined = combined.sort_values("run_date", ascending=True).reset_index(drop=True)
-    return combined
+        df.loc[df.sweep, "symbol"] = "CASH"
+    return df

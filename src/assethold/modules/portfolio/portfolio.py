@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from datetime import date
+from math import isfinite
 from pathlib import Path
+
+import pandas as pd
+import yaml
 
 from assethold.modules.workflow_io import (
     current_input_file,
@@ -15,10 +19,11 @@ from assethold.portfolio.allocation import (
     AllocationRow,
     allocation_to_dataframe,
     compute_allocation,
-    quote_issue,
 )
-from assethold.portfolio.ingest import load_all_csvs, load_config
-from assethold.portfolio.positions import compute_positions, positions_to_dataframe
+from assethold.portfolio.ingest import load_config
+from assethold.portfolio.ledger import Ledger, check_freshness
+from assethold.portfolio.positions import positions_to_dataframe
+from assethold.portfolio.sector_tracker import SectorTracker
 
 
 # Lenient default of the optional ``screening:`` block (plan in issue #29).
@@ -75,6 +80,48 @@ def screen(
     return ("FLAG" if drift_reasons else "PASS"), details
 
 
+def _evaluate(settings: dict) -> tuple[pd.DataFrame, pd.DataFrame, str, dict]:
+    config = load_config(Path(settings["targets"]))
+    targets = config.get("target_allocation") if isinstance(config, dict) else None
+    if not isinstance(targets, dict) or not targets or not all(isfinite(float(w)) for w in targets.values()):
+        raise ValueError("not available: missing or invalid target weights")
+    as_of = date.fromisoformat(str(settings.get("as_of", date.today())))
+    ledger = Ledger.load(Path(settings["data_dir"]), config, as_of=as_of)
+    positions = ledger.positions()
+    if any(p.shares and p.symbol != "CASH" for p in positions.values()):
+        if not settings.get("prices_as_of"):
+            raise ValueError("not available: missing price date")
+        stamp = date.fromisoformat(str(settings["prices_as_of"]))
+        check_freshness(stamp, as_of, "market prices")
+        if stamp > as_of:
+            raise ValueError("not available: market prices postdate valuation")
+    quotes = settings.get("prices", {})
+    if not isinstance(quotes, dict):
+        raise ValueError("not available: missing or invalid market prices")
+    prices = {}
+    for symbol, price in quotes.items():
+        try:
+            prices[symbol] = float(price)
+        except (TypeError, ValueError):
+            continue  # compute_allocation identifies every unpriced holding.
+    trim_pct = float(config.get("trim_rules", {}).get("threshold_pct", 5.0))
+    allocation = compute_allocation(positions, targets, prices=prices, trim_threshold_pct=trim_pct)
+    if not allocation:
+        raise ValueError("not available: no priced positions")
+    status, details = screen(allocation, targets, settings.get("screening"))
+    values = {r.symbol: r.market_value for r in allocation if r.market_value is not None}
+    if len(values) != len(allocation):
+        unavailable = pd.DataFrame({"status": details["reasons"]})
+        return unavailable, unavailable, status, details
+    if "sectors" in settings:
+        if not isinstance(settings["sectors"], dict):
+            raise ValueError("not available: missing sector classifications")
+        # A supplied map keeps the workflow entirely offline.
+        breakdown = SectorTracker().build_breakdown(values, sectors=settings["sectors"])
+        details["sector_values"] = breakdown.sector_values
+    return positions_to_dataframe(positions), allocation_to_dataframe(allocation), status, details
+
+
 class PortfolioWorkflow:
     """Run portfolio position and allocation reports from cfg."""
 
@@ -82,32 +129,15 @@ class PortfolioWorkflow:
         settings = section(cfg, "portfolio")
         outputs = settings["outputs"]
 
-        config = load_config(Path(settings["targets"]))
-        transactions = load_all_csvs(Path(settings["data_dir"]), config=config)
-        positions = compute_positions(transactions)
-
-        prices = {}
-        for symbol, price in (settings.get("prices") or {}).items():
-            try:
-                prices[symbol] = float(price)
-            except (TypeError, ValueError):
-                continue  # compute_allocation reports every missing holding.
-        # Historical runs use the requested valuation date, never the wall clock.
-        price_issue = None
-        if settings.get("as_of") is not None:
-            try:
-                price_issue = quote_issue(date.fromisoformat(str(settings.get("prices_as_of"))),
-                                          date.fromisoformat(str(settings["as_of"])))
-            except ValueError:
-                price_issue = "missing or invalid quote date"
-        trim_pct = float(config.get("trim_rules", {}).get("threshold_pct", 5.0))
-        allocation = compute_allocation(
-            positions,
-            config.get("target_allocation", {}),
-            prices=prices,
-            trim_threshold_pct=trim_pct,
-            price_issue=price_issue,
-        )
+        try:
+            positions_table, allocation_table, status, details = _evaluate(settings)
+        except (OSError, KeyError, ValueError, TypeError, yaml.YAMLError) as exc:
+            reason = str(exc)
+            if not reason.startswith("not available"):
+                reason = "not available: missing or invalid portfolio input"
+            status, details = "FAIL", {"reasons": [reason]}
+            # Replace any earlier successful outputs, including on repeat runs.
+            positions_table = allocation_table = pd.DataFrame({"status": [reason]})
 
         positions_file = output_path(outputs["positions_csv"])
         allocation_file = output_path(outputs["allocation_csv"])
@@ -116,14 +146,9 @@ class PortfolioWorkflow:
         # would otherwise translate \n to \r\n, changing each file's sha256 and
         # size -- and these files feed the workflow_api result_hash, which is
         # contractually a cross-platform determinism value. See assethold#85.
-        positions_table = positions_to_dataframe(positions)
-        allocation_table = allocation_to_dataframe(allocation)
         positions_table.to_csv(positions_file, index=False, lineterminator="\n")
         allocation_table.to_csv(allocation_file, index=False, lineterminator="\n")
 
-        status, details = screen(
-            allocation, config.get("target_allocation", {}), settings.get("screening")
-        )
         out_dir = Path(outputs["allocation_csv"]).parent
         summary_path = outputs.get("summary_json") or str(out_dir / "summary.json")
         summary_file = write_summary(summary_path, screening_status=status, details=details)

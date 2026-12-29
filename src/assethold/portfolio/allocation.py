@@ -15,6 +15,7 @@ try:
 except ImportError:
     yf = None  # type: ignore[assignment]
 
+from assethold.portfolio.ledger import require_price
 from assethold.portfolio.positions import Position
 
 # Fidelity uses different ticker symbols than Yahoo Finance for some stocks.
@@ -50,7 +51,11 @@ MAX_QUOTE_AGE_DAYS = 5  # Same window as the daily report's history request.
 
 
 def valid_price(price: float | None) -> bool:
-    return price is not None and math.isfinite(price) and price > 0
+    try:
+        require_price(price)
+    except ValueError:
+        return False
+    return True
 
 
 def quote_issue(quoted: date, as_of: date) -> str | None:
@@ -73,6 +78,9 @@ def fetch_prices(symbols: list[str]) -> dict[str, float]:
 
     prices: dict[str, float] = {}
     for sym in symbols:
+        if sym == "CASH":
+            prices[sym] = 1.0
+            continue
         try:
             yf_sym = YAHOO_TICKER_MAP.get(sym, sym)
             ticker = yf.Ticker(yf_sym)
@@ -114,29 +122,35 @@ def compute_allocation(
     if prices is None:
         prices = fetch_prices(all_symbols)
 
-    missing = sorted(sym for sym, pos in positions.items()
-                     if pos.shares > 0 and not valid_price(prices.get(sym)))
+    rows = []
+    missing = []
+    for sym in all_symbols:
+        pos = positions.get(sym)
+        shares = pos.shares if pos else 0.0
+        price = 1.0 if sym == "CASH" else prices.get(sym)
+        if not valid_price(price):
+            price = None
+            if shares:
+                missing.append(sym)
+        rows.append((sym, shares, price))
+
     if missing and not price_issue:
         price_issue = "missing, invalid or stale quote for " + ", ".join(missing)
     if price_issue:
         # Even a priced holding has no known weight without the denominator.
         return [
-            AllocationRow(sym, positions[sym].shares if sym in positions else 0.0,
-                          None, None, None, target_allocation.get(sym, 0.0) * 100,
+            AllocationRow(sym, shares, None, None, None, target_allocation.get(sym, 0.0) * 100,
                           None, f"not available: {price_issue}")
-            for sym in all_symbols
+            for sym, shares, _ in rows
         ]
 
-    total_value = sum(pos.shares * prices[sym] for sym, pos in positions.items()
-                      if pos.shares > 0)
+    total_value = math.fsum(shares * price for _, shares, price in rows if price is not None)
     if total_value <= 0:
         return []
 
     result = []
-    for sym in all_symbols:
-        shares = positions[sym].shares if sym in positions else 0.0
-        price = prices.get(sym)
-        mv = shares * prices[sym] if shares else 0.0
+    for sym, shares, price in rows:
+        mv = shares * price if price is not None else 0.0
         current_pct = (mv / total_value) * 100
         target_pct = target_allocation.get(sym, 0.0) * 100
         delta = current_pct - target_pct
@@ -151,7 +165,7 @@ def compute_allocation(
         result.append(AllocationRow(
             symbol=sym,
             shares=shares,
-            price=round(price, 2) if price is not None and valid_price(price) else None,
+            price=round(price, 2) if price is not None else None,
             market_value=round(mv, 2),
             current_pct=round(current_pct, 2),
             target_pct=round(target_pct, 2),

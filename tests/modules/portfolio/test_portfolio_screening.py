@@ -34,6 +34,8 @@ def _cfg(tmp_path, targets, screening=None, prices=None):
     settings = {
         "data_dir": str(data),
         "targets": str(tmp_path / "targets.yml"),
+        "as_of": "2026-01-06",
+        "prices_as_of": "2026-01-06",
         "prices": prices or {"AAA": 10.0, "BBB": 10.0},
         "outputs": {
             "positions_csv": str(tmp_path / "out" / "positions.csv"),
@@ -108,20 +110,22 @@ def test_router_summary_path_can_be_declared(tmp_path):
 def test_partial_quotes_cannot_pass(tmp_path, quote):
     # SYNTHETIC 600 / (600 + 40 × unknown) cannot establish a 100% weight.
     cfg = _cfg(tmp_path, {"AAA": 1.0}, prices={"AAA": 10, **quote})
+    cfg["portfolio"]["sectors"] = {"AAA": "First", "BBB": "Second"}
     PortfolioWorkflow().router(cfg)
     summary = _summary(tmp_path)
     assert summary["screening_status"] == "FAIL"
     reason = summary["details"]["reasons"][0]
     assert "not available" in reason and "BBB" in reason
     assert summary["details"]["max_abs_drift_pct"] is None
-    csv = (tmp_path / "out" / "allocation.csv").read_text()
-    assert "not available" in csv and "100.0,100.0" not in csv
+    assert "sector_values" not in summary["details"]
+    csv = (tmp_path / "out" / "allocation.csv").read_text(encoding="utf-8")
+    assert "not available" in csv and "Market Value" not in csv
 
 
 def test_stale_offline_quotes_cannot_pass(tmp_path):
-    # SYNTHETIC 30 days between price and valuation exceeds the 5-day quote window.
+    # SYNTHETIC prices must be fresh on the valuation date, after both buys.
     cfg = _cfg(tmp_path, {"AAA": 0.6, "BBB": 0.4})
-    cfg["portfolio"].update(prices_as_of="2025-01-01", as_of="2025-01-31")
+    cfg["portfolio"]["prices_as_of"] = "2025-12-07"
     PortfolioWorkflow().router(cfg)
     summary = _summary(tmp_path)
     assert summary["screening_status"] == "FAIL"

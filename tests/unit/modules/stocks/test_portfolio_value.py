@@ -20,7 +20,7 @@ ROWS = [
     "01/06/2024,Individual - SYNTHETIC,CASH CONTRIBUTION,,NO DESCRIPTION,Cash,,,,,,500,",
     "01/07/2024,Traditional IRA SYNTHETIC,Cash interest,,NO DESCRIPTION,Cash,,,,,,1.25,",
     "01/08/2024,SYNTHETIC PLAN,CONTRIBUTION,,TARGET FUND X,Cash,,,,,,300,",
-    "01/09/2024,Individual - SYNTHETIC,FEE,BBB,BBB INC,Cash,,,,,,not-a-number,",
+    "01/09/2024,Individual - SYNTHETIC,FEE,BBB,BBB INC,Cash,,,,,,-1,",
 ]
 
 
@@ -34,8 +34,9 @@ def csv_path(tmp_path):
 def test_totals_by_account(csv_path, monkeypatch):
     monkeypatch.setenv("ASSETHOLD_EMPLOYER_PLAN_ACCOUNT", "SYNTHETIC PLAN")
     by_account = Portfolio().portfolio_value(csv_path)["by_account"]
+    # -100 + 2.50 + 500 - 1 = 401.50. The other accounts have one entry each.
     assert by_account == pytest.approx(
-        {"Individual - SYNTHETIC": 402.5, "Traditional IRA SYNTHETIC": 1.25, "SYNTHETIC PLAN": 300.0}
+        {"Individual - SYNTHETIC": 401.5, "Traditional IRA SYNTHETIC": 1.25, "SYNTHETIC PLAN": 300.0}
     )
 
 
@@ -43,8 +44,8 @@ def test_cash_rows_and_plan_funds_get_a_symbol(csv_path, monkeypatch):
     monkeypatch.setenv("ASSETHOLD_EMPLOYER_PLAN_ACCOUNT", "SYNTHETIC PLAN")
     by_symbol = Portfolio().portfolio_value(csv_path)["by_symbol"]
     individual = by_symbol["Individual - SYNTHETIC"]
-    # Symbol whitespace is stripped; an unparsable amount counts as 0.
-    assert individual == pytest.approx({"AAA": -97.5, "cash": 500.0, "BBB": 0.0})
+    # -100 + 2.50 = -97.50. The cash deposit is 500 and the fee is -1.
+    assert individual == pytest.approx({"AAA": -97.5, "cash": 500.0, "BBB": -1.0})
     assert by_symbol["Traditional IRA SYNTHETIC"] == pytest.approx({"cash": 1.25})
     assert by_symbol["SYNTHETIC PLAN"] == pytest.approx({"TARGET FUND X": 300.0})
 
