@@ -15,14 +15,17 @@ SCRIPT = Path(__file__).parents[2] / "tools/portfolio-analyzer/analyze.py"
 START, END = "2020-12-31", "2021-12-31"
 
 
-def dashboard(tmp_path, monkeypatch, balances, prices, flows=(), as_of=END):
+def dashboard(
+    tmp_path, monkeypatch, balances, prices, flows=(), as_of=END, *, others=()
+):
     config = tmp_path / "config.yaml"
+    account = {"id": "test", "year_end": balances, "external_flows": list(flows)}
     config.write_text(yaml.safe_dump({
         "portfolio": {"owner": "SYNTHETIC", "as_of": as_of},
-        "accounts": [{"id": "test", "year_end": balances, "external_flows": list(flows)}],
+        "accounts": [account, *others],
         "benchmark": {"primary": "SYN"},
         "options": {"output": str(tmp_path / "dash.html")},
-    }))
+    }), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(config)])
     monkeypatch.setattr(json, "load", lambda file: {"SYN": prices})
     return runpy.run_path(str(SCRIPT))
@@ -48,6 +51,29 @@ def test_prior_quote_and_in_period_flows_only(tmp_path, monkeypatch):
     for account in data["ACC"].values():
         assert account["clone_end"] == 180
         assert account["lifetime_xirr"] == 0  # -100 - 20 + 120 = 0
+
+
+def test_benchmark_nets_same_day_flows(tmp_path, monkeypatch):
+    # (100 - 50) / 10 × 15 = 75. Keep both events on the dashboard.
+    flows = [{"date": "2021-01-15", "amount": cash} for cash in (100, -50)]
+    data = dashboard(tmp_path, monkeypatch, {START: 0, END: 75},
+                     {START: 10, END: 15}, flows)
+    for account in data["ACC"].values():
+        assert account["clone_end"] == 75
+        assert account["daily"]["working_capital"][-1][1] == 50
+        assert len(account["daily"]["events"]) == 2
+
+
+def test_benchmark_nets_transfers_only_when_combined(tmp_path, monkeypatch):
+    # The outgoing transfer exceeds the first benchmark's 20. Combined, the
+    # transfer cancels and the original 20 / 10 = 2 units are worth 30.
+    day = "2021-01-15"
+    other = {"id": "other", "year_end": {START: 0, END: 30},
+             "external_flows": [{"date": day, "amount": 50}]}
+    data = dashboard(tmp_path, monkeypatch, {START: 20, END: 0}, {START: 10, END: 15},
+                     [{"date": day, "amount": -50}], others=[other])
+    assert "withdrawal exceeds" in data["ACC"]["test"]["issues"]["clone_end"]
+    assert data["ACC"]["combined"]["clone_end"] == 30
 
 
 @pytest.mark.parametrize("prices, reason", [
@@ -120,14 +146,16 @@ def test_missing_values_stay_unavailable_in_cards_and_charts(tmp_path, monkeypat
     const document = {getElementById: id => id === 'cards' ? cardsNode : issuesNode,
                       addEventListener() {}};
     """.replace("DATA,", json.dumps(data["DATA"]) + ",")
-    script += SCRIPT.with_name("app.js").read_text() + """
+    script += SCRIPT.with_name("app.js").read_text(encoding="utf-8") + """
     for (const id of ['returns', 'drawdown']) {
       charts[id] = {setOption: options => chartsShown[id] = options.series[0].data};
     }
     cards(); returns(); drawdown();
     console.log(JSON.stringify([cardsNode.innerHTML, issuesNode.textContent, chartsShown]));
     """
-    rendered = subprocess.run(["node"], input=script, text=True, check=True, capture_output=True)
+    rendered = subprocess.run(
+        ["node"], input=script, encoding="utf-8", check=True, capture_output=True
+    )
     cards, issues, charts = json.loads(rendered.stdout)
     assert "not available" in cards and "prior benchmark" in issues
     assert "+$0" not in cards and "0.0%" not in cards

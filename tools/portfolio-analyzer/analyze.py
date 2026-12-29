@@ -5,6 +5,7 @@ Run python analyze.py [config.yaml]. Only PyYAML is needed beyond the
 standard library and the repository's shared return calculations.
 """
 import bisect
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import json
 import math
@@ -40,11 +41,11 @@ def amount(value, label):
 
 
 cfg_path = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "config.example.yaml"
-CFG = yaml.safe_load(cfg_path.read_text())
+CFG = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
 AS_OF = to_date(CFG["portfolio"]["as_of"])
 BENCH = CFG["benchmark"]["primary"]
 try:
-    with (HERE / "benchmark_prices.json").open() as file:
+    with (HERE / "benchmark_prices.json").open(encoding="utf-8") as file:
         PRICES = json.load(file)
 except FileNotFoundError:
     PRICES = {}
@@ -72,19 +73,24 @@ def price_at(day):
 
 def benchmark_curve(start, end, opening, flows):
     """Replay opening capital and subsequent flows once, including both endpoints."""
+    # All flows on a date trade at the same close, including transfers between accounts.
+    by_day = defaultdict(list)
+    for day, cash in flows:
+        by_day[day].append(cash)
+
     shares = opening / price_at(start) if opening else 0.0
     capital = opening
     curve, working = [], []
-    i = 0
     dates = {d for d in PXD if start < d < end} | {start, end}
-    for day in sorted(dates):
-        while i < len(flows) and flows[i][0] <= day:
-            when, cash = flows[i]
-            shares += cash / price_at(when)
+    for day in sorted(dates | by_day.keys()):
+        cash = math.fsum(by_day.get(day, ()))
+        if cash:
+            shares += cash / price_at(day)
             if shares < 0:
                 raise ValueError("not available: withdrawal exceeds benchmark value")
             capital += cash
-            i += 1
+        if day not in dates:
+            continue
         value = shares * price_at(day) if shares or day == end else 0.0
         curve.append([ms(day), round(value, 2)])
         working.append([ms(day), round(capital, 2)])
@@ -203,15 +209,16 @@ DATA = {"meta": {"owner": CFG["portfolio"]["owner"], "as_of": str(AS_OF),
                  "benchmark": BENCH, "cash_rate": CFG["benchmark"].get("cash_rate_apy")},
         "order": list(ACC), "accounts": ACC}
 
-html = ((HERE / "template.html").read_text()
-        .replace("/*__ECHARTS__*/", (HERE / "echarts.min.js").read_text())
+html = ((HERE / "template.html").read_text(encoding="utf-8")
+        .replace("/*__ECHARTS__*/", (HERE / "echarts.min.js").read_text(encoding="utf-8"))
         .replace("/*__DATA__*/", json.dumps(DATA, sort_keys=True, allow_nan=False))
-        .replace("/*__APP__*/", (HERE / "app.js").read_text())
+        .replace("/*__APP__*/", (HERE / "app.js").read_text(encoding="utf-8"))
         .replace("__OWNER__", str(DATA["meta"]["owner"]))
         .replace("__ASOF__", str(AS_OF))
         .replace("__BENCH__", BENCH))
 out = HERE / CFG.get("options", {}).get("output", "dashboard.html")
-out.write_text(html)
+with out.open("w", encoding="utf-8", newline="\n") as file:
+    file.write(html)
 print(f"wrote {out} ({round(len(html)/1024)} KB)")
 
 

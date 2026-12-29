@@ -86,8 +86,9 @@ you only supply values, cash, and dated flows.
 ## Calculation basis
 
 The first balance includes any transactions on that date. Only subsequent
-flows through the final valuation count. Each benchmark transaction uses the
-latest available close on or before its date. The frozen monthly file must
+flows through the final valuation count. The benchmark nets flows by date
+before checking for overdrafts. Each net flow uses the latest available
+close on or before its date. The frozen monthly file must
 cover the last completed calendar month, including the valuation month on
 its final day. A close up to three days before month-end allows for closures. Missing or stale prices suppress the comparison.
 
