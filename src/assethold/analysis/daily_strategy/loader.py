@@ -1,5 +1,5 @@
 """
-Fidelity transaction history parser.
+Daily strategy views of the shared Fidelity ledger.
 
 Reads Fidelity CSV exports (activity history) and reconstructs current
 holdings as net shares per (account, ticker).
@@ -33,6 +33,9 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from assethold.portfolio.ingest import normalize_rows, prepare_transactions
+from assethold.portfolio.ledger import Ledger
+
 
 @dataclass
 class Position:
@@ -47,14 +50,17 @@ class Position:
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
-    """Load a YAML file; return empty dict if not found or unreadable."""
-    try:
-        import yaml  # type: ignore[import]
+    """Refuse to fall back silently when the selected config is unreadable."""
+    import yaml
 
-        with open(path) as f:
-            return yaml.safe_load(f) or {}
-    except Exception:
-        return {}
+    try:
+        with path.open() as stream:
+            config = yaml.safe_load(stream)
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError("not available: unreadable daily configuration") from exc
+    if not isinstance(config, dict):
+        raise ValueError("not available: invalid daily configuration")
+    return config
 
 
 CONFIG_ENV_VAR = "ASSETHOLD_DAILY_STRATEGY_CONFIG"
@@ -133,70 +139,35 @@ class FidelityLoader:
             full = _load_yaml(config_path or _default_config_path())
             self._cfg = full.get("loader", {})
 
-        # Configurable parsing parameters
-        self._buy_prefixes: tuple[str, ...] = tuple(
-            p.upper() for p in self._cfg.get("buy_action_prefixes", ["YOU BOUGHT", "REINVESTMENT"])
-        )
-        self._sell_prefixes: tuple[str, ...] = tuple(
-            p.upper() for p in self._cfg.get("sell_action_prefixes", ["YOU SOLD"])
-        )
-        self._skip_tickers: frozenset[str] = frozenset(
-            self._cfg.get("skip_tickers", ["SPAXX", "QPIGQ", "FCASH"])
-        )
-        self._employee_patterns: list[str] = [
-            p.upper()
-            for p in self._cfg.get("employee_account_patterns", ["EMPLOYEE INV"])
-        ]
-        self._col: dict[str, str] = {
-            "run_date": "Run Date",
-            "account": "Account",
-            "account_number": "Account Number",
-            "action": "Action",
-            "symbol": "Symbol",
-            "description": "Description",
-            "quantity": "Quantity",
-            "price": "Price ($)",
-            "amount": "Amount ($)",
-            **self._cfg.get("columns", {}),
-        }
-
-        # Data directory resolution
         self.data_dir = self._resolve_data_dir(data_dir)
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+    def load_ledger(self) -> Ledger:
+        """Load all accounts, including unscored sweep cash."""
+        return Ledger.load(self.data_dir, self._cfg)
 
     def load(self) -> list[Position]:
-        """
-        Parse all CSVs in data_dir and return current holdings.
+        """Return account positions. Cash stays separate from market tickers."""
+        return self.positions(self.load_ledger())
 
-        Returns:
-            List of Position objects with non-zero net shares, sorted by
-            account then ticker.
-
-        Raises:
-            FileNotFoundError: If data_dir does not exist or contains no CSVs.
-        """
-        if not self.data_dir.exists():
-            raise FileNotFoundError(
-                f"Fidelity data directory not found: {self.data_dir}"
+    @staticmethod
+    def positions(ledger: Ledger) -> list[Position]:
+        positions = [
+            Position(
+                account=h.account,
+                account_number=h.account_number,
+                ticker=h.symbol,
+                shares=h.shares,
+                tradeable=not h.employee,
+                avg_cost_basis=h.total_cost / h.shares,
             )
-
-        csv_files = sorted(self.data_dir.glob("*.csv"))
-        if not csv_files:
-            raise FileNotFoundError(f"No CSV files found in {self.data_dir}")
-
-        frames = [
-            pd.read_csv(f, header=0, dtype=str, on_bad_lines="skip")
-            for f in csv_files
+            for h in ledger.by_account.values() if h.shares
         ]
-        combined = pd.concat(frames, ignore_index=True)
-        return self._reconstruct_positions(combined)
+        return sorted(positions, key=lambda p: (p.account, p.ticker, p.account_number))
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
+    def _reconstruct_positions(self, df: pd.DataFrame) -> list[Position]:
+        """Support a single in-memory export through the same ledger."""
+        normalized = normalize_rows(df, self._cfg)
+        return self.positions(Ledger(prepare_transactions(normalized, self._cfg)))
 
     def _resolve_data_dir(self, explicit: Optional[Path]) -> Path:
         """Determine the Fidelity data directory from all sources."""
@@ -213,109 +184,3 @@ class FidelityLoader:
             return Path(private_root) / "_finance" / "fidelity"
         # loader.py → daily_strategy/ → analysis/ → assethold/ → src/ → repo/
         return Path(__file__).parents[4] / "data" / "private" / "fidelity"
-
-    def _reconstruct_positions(self, df: pd.DataFrame) -> list[Position]:
-        """Turn raw transaction rows into a list of Position objects."""
-        df = self._normalize(df)
-
-        c = self._col
-        # For employee accounts: Symbol is blank → use Description as identifier.
-        is_emp = self._is_employee(df[c["account"]])
-        no_sym = df[c["symbol"]] == ""
-        df.loc[is_emp & no_sym, c["symbol"]] = df.loc[is_emp & no_sym, c["description"]]
-
-        # Keep only share-movement rows (buy / sell).
-        action_up = df[c["action"]].str.upper().str.strip()
-        is_buy = action_up.str.startswith(self._buy_prefixes[0])
-        for prefix in self._buy_prefixes[1:]:
-            is_buy = is_buy | action_up.str.startswith(prefix)
-        is_sell = action_up.str.startswith(self._sell_prefixes[0])
-        for prefix in self._sell_prefixes[1:]:
-            is_sell = is_sell | action_up.str.startswith(prefix)
-
-        trade_df = df[is_buy | is_sell].copy()
-        trade_df = trade_df[~trade_df[c["symbol"]].isin(self._skip_tickers | {"", "nan"})]
-
-        if trade_df.empty:
-            return []
-
-        positions: list[Position] = []
-        for (account, ticker), group in trade_df.groupby([c["account"], c["symbol"]]):
-            net_shares = group[c["quantity"]].sum()
-            if abs(net_shares) < 0.001:
-                continue
-
-            acct_num = (
-                group[c["account_number"]].iloc[0]
-                if c["account_number"] in group.columns
-                else ""
-            )
-            tradeable = not bool(self._is_employee(pd.Series([account])).iloc[0])
-            avg_cost = self._calc_avg_cost(group, c)
-
-            positions.append(
-                Position(
-                    account=str(account),
-                    account_number=str(acct_num),
-                    ticker=str(ticker),
-                    shares=float(net_shares),
-                    tradeable=tradeable,
-                    avg_cost_basis=avg_cost,
-                )
-            )
-
-        return sorted(positions, key=lambda p: (p.account, p.ticker))
-
-    def _normalize(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Standardize column names, strip whitespace, coerce numerics."""
-        df = df.copy()
-        df.columns = [str(c).strip() for c in df.columns]
-
-        c = self._col
-        for key in ("account", "action", "symbol", "description"):
-            col = c[key]
-            if col in df.columns:
-                df[col] = df[col].fillna("").astype(str).str.strip()
-            else:
-                df[col] = ""
-
-        if c["account_number"] in df.columns:
-            df[c["account_number"]] = (
-                df[c["account_number"]].fillna("").astype(str).str.strip()
-            )
-
-        for key in ("quantity", "price", "amount"):
-            col = c[key]
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-            else:
-                df[col] = 0.0
-
-        return df
-
-    def _is_employee(self, accounts: pd.Series) -> pd.Series:
-        """Return boolean mask: True where account matches an employee pattern."""
-        mask = pd.Series(False, index=accounts.index)
-        for pattern in self._employee_patterns:
-            mask = mask | accounts.str.upper().str.contains(pattern, na=False)
-        return mask
-
-    def _calc_avg_cost(
-        self,
-        group: pd.DataFrame,
-        c: dict[str, str],
-    ) -> Optional[float]:
-        """Compute simple average cost basis from buy-side rows in the group."""
-        action_up = group[c["action"]].str.upper().str.strip()
-        is_buy = action_up.str.startswith(self._buy_prefixes[0])
-        for prefix in self._buy_prefixes[1:]:
-            is_buy = is_buy | action_up.str.startswith(prefix)
-        buy_rows = group[is_buy]
-        if buy_rows.empty:
-            return None
-        total_qty = buy_rows[c["quantity"]].sum()
-        if total_qty <= 0:
-            return None
-        # Amount($) is negative for purchases; negate to get total cash spent.
-        total_cost = (-buy_rows[c["amount"]]).sum()
-        return float(total_cost / total_qty)
