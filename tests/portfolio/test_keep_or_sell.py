@@ -1,7 +1,8 @@
 """SYNTHETIC examples. Rates in the expected columns are percentage points."""
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
@@ -183,3 +184,88 @@ def test_no_cash_inflow_and_zero_inflation(spec):
     row = keep_or_sell(spec)["rows"][0]
     assert row["base"]["real_return"] is None and "no positive" in row["base"]["reason"]
     assert row["bad"]["real_return"] == row["bad"]["keep_minus_sell"] == 0
+
+
+@pytest.mark.parametrize("method", ["cash_tbill", "bond_real_yield"])
+def test_projection_preserves_nominal_principal(spec, method):
+    fixture = Path("tests/modules/asset_value/fixtures/synthetic_inputs.yml")
+    rows = project(yaml.safe_load(fixture.read_text(encoding="utf-8")))
+    cash = spec["holdings"][2]
+    spec["holdings"] = [cash]
+    cash["base"]["income"] = 800
+    flat = keep_or_sell(spec)["rows"][0]["base"]
+    cash["base"].pop("price_growth")
+    cash["base"]["projection"] = next(
+        r for r in rows if r["method"] == method and r["scenario"] == "base"
+    )
+    case = keep_or_sell(spec)["rows"][0]["base"]
+    assert case["cash_at_end"] == 20000
+    assert case["annual_cash"] == [608] * 10
+    assert round(case["keep_minus_sell"], 2) == -1800.80
+    assert case == flat
+    cash["income_tax"] = 0
+    assert keep_or_sell(spec)["rows"][0]["base"]["keep_minus_sell"] == pytest.approx(0, abs=1e-9)
+
+
+@pytest.mark.parametrize("debt,payment", [(100000, 7000), (200000, 14000), (300000, 21000)])
+def test_interest_only_and_one_cent_short(spec, debt, payment):
+    building = spec["holdings"][3]
+    spec["holdings"] = [building]
+    building.update(debt=debt, loan_rate=.07, loan_payment=payment)
+    case = keep_or_sell(spec)["rows"][0]["base"]
+    assert case["loan_left"] == debt
+    # A sub-tolerance difference must never add to the debt.
+    building["loan_payment"] = payment - 5e-10
+    assert keep_or_sell(spec)["rows"][0]["base"]["loan_left"] == debt
+    building["loan_payment"] = payment - .01
+    with pytest.raises(ValueError, match="cover interest"):
+        keep_or_sell(spec)
+
+
+def test_depreciation_at_basis_and_one_cent_over(spec):
+    building = spec["holdings"][3]
+    spec.update(years=3, holdings=[building])
+    building.update(tax_basis=.3, yearly_depreciation=.1, depreciation_taken=0)
+    assert keep_or_sell(spec)["ranked"]
+    building["tax_basis"] = .29
+    with pytest.raises(ValueError, match="exceeds the tax basis"):
+        keep_or_sell(spec)
+
+
+def test_numpy_inputs_and_missing_payment_column(spec):
+    expected = keep_or_sell(spec)
+    spec["years"] = np.int32(10)
+    spec["inflation"]["rate"] = np.float64(.025)
+    for h in spec["holdings"]:
+        h["loan_payment"] = np.int32(h["loan_payment"])
+        h["days_to_cash"] = np.uint32(h["days_to_cash"])
+        h["base"]["income"] = np.int32(h["base"]["income"])
+    assert keep_or_sell(spec) == expected
+    for h in spec["holdings"]:
+        h.pop("loan_payment")
+    result = keep_or_sell(spec)
+    assert not result["ranked"]
+    assert all(r["base"] is None and "Missing loan payment" in r["issues"] for r in result["rows"])
+
+
+def test_invalid_projection_and_payment_inputs(spec):
+    cash = spec["holdings"][2]
+    spec["holdings"] = [cash]
+    cash["base"].pop("price_growth")
+    row = dict(asset_class="cash", scenario="base", method="cash_tbill",
+               real_growth_pct_per_yr=0, price_vs_anchor_pct=0)
+    cash["base"]["projection"] = row
+    for record, key in [(row, "method"), (row, "real_growth_pct_per_yr"),
+                        (row, "price_vs_anchor_pct"),
+                        (cash, "loan_payment"), (cash, "yearly_depreciation"), (spec, "years")]:
+        original = record[key]
+        for invalid in (True, np.bool_(False), np.ma.masked, float("nan"), timedelta(days=1),
+                        np.timedelta64(1, "D"), datetime(2026, 1, 1), np.datetime64("2026-01-01"),
+                        1+0j, "invalid"):
+            record[key] = invalid
+            with pytest.raises(ValueError):
+                keep_or_sell(spec)
+        if key not in ("years", "price_vs_anchor_pct"):
+            record[key] = None
+            assert keep_or_sell(spec)["rows"][0]["base"] is None
+        record[key] = original

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 from bs4 import BeautifulSoup
@@ -28,6 +29,7 @@ def test_comparison_reports(tmp_path, monkeypatch, incomplete):
     details = data["details"]
     assert details["years"] == 10 and details["ranked"] is not incomplete
     page = report.read_text(encoding="utf-8")
+    assert "Cash and bonds held to maturity keep their nominal principal" in page
     assert page.count("<table>") == 1 and page.count('<th scope="row">') == 4
     assert page.index(details["answer"]) < page.index("<table>") < page.index("Inputs and sources")
     assert "café &lt;script&gt; &amp; £" in page and "<script" not in page
@@ -64,18 +66,21 @@ def test_break_even_reads_as_a_tie(tmp_path):
 
 
 def test_missing_rates_explained_in_their_row(tmp_path):
-    cfg = yaml.safe_load(Path("examples/workflows/keep-or-sell/input.yml").read_text())
+    path = Path("examples/workflows/keep-or-sell/input.yml")
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     spec = cfg["portfolio"]["keep_or_sell"]
     cash = spec["holdings"][2]
-    spec.update(years=2, holdings=[cash])
+    spec.update(years=np.int32(2), holdings=[cash])
     # With a $100 sale, doubling expenses gives -100, 230, -132 or -100, 220, -122.
     cash.update(value=100, tax_basis=100, income_tax=0)
     cash["base"].update(income=692, costs=462, cost_growth=1)
     cash["bad"].update(income=662, costs=442, cost_growth=1)
     output = engine(cfg=cfg, embed=True, root_folder=str(tmp_path))["outputs"]["portfolio"]
-    data = json.loads(Path(output[0]).read_text())
+    data = json.loads(Path(output[0]).read_text(encoding="utf-8"))
+    assert data["details"]["inputs"]["years"] == 2
     assert data["screening_status"] == "FLAG"
-    row = BeautifulSoup(Path(output[1]).read_text(), "html.parser").select_one("tbody tr")
+    page = Path(output[1]).read_text(encoding="utf-8")
+    row = BeautifulSoup(page, "html.parser").select_one("tbody tr")
     assert row.get_text().count("—") == 4
     assert "Base case" in row.text and "No single return" in row.text
     assert "Bad case" in row.text and "No yearly return" in row.text

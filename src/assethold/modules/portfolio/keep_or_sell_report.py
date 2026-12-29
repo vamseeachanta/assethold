@@ -5,7 +5,7 @@ import json
 from datetime import date
 from html import escape
 
-from assethold.modules.workflow_io import record_outputs, write_summary, write_text
+from assethold.modules.workflow_io import record_outputs, to_plain_data, write_summary, write_text
 from assethold.portfolio.keep_or_sell import CASES, keep_or_sell
 
 METRICS = ("Keep minus sell", "Real return", "Break-even")
@@ -78,6 +78,7 @@ def _inputs(data):
 
 
 def _page(result, status):
+    """Render a validated comparison with its inputs and screening status."""
     inputs = result["inputs"]
     label = "SYNTHETIC · " if inputs.get("synthetic") is True else ""
     order = "Highest base real return first." if result["ranked"] else "Input order. No ranking."
@@ -128,8 +129,9 @@ to match keeping. <b>Days to cash</b> is how long you wait for the money if you 
 taxed first at the recapture rate up to depreciation taken, then at the gain rate.
 Losses give no relief. An early deposit penalty reduces only today's proceeds.</p>
 <p>Each year ends with income less costs, interest, principal and tax. Tax applies only to
-positive income after costs, interest and depreciation. Projected prices use real growth,
-close any reverting price gap over the period and add inflation. Income is counted separately.</p>
+positive income after costs, interest and depreciation. Cash and bonds held to maturity keep their nominal principal
+when projected. Other projections close the price gap over the period and compound real price growth
+with inflation. Each case supplies its own income.</p>
 <p>Both today's proceeds and each year's cash grow at the same after-tax rate until the end.
 We adjust the difference for inflation. If no rate or several rates make the two choices
 equal, the row explains why there is no single return to show.</p>
@@ -140,10 +142,11 @@ equal, the row explains why there is no single return to show.</p>
 
 
 def write_comparison(cfg: dict, spec: dict, outputs: dict) -> dict:
+    """Write a keep_or_sell specification to the workflow's JSON and HTML paths."""
     result = keep_or_sell(spec)
     result["answer"] = _answer(result)
     # YAML dates may be native dates. Preserve them in both outputs as ISO text.
-    result["inputs"] = json.loads(json.dumps(spec, default=date.isoformat, allow_nan=False))
+    result["inputs"] = json.loads(json.dumps(to_plain_data(spec), default=date.isoformat, allow_nan=False))
     status = "PASS"
     if any(row["issues"] for row in result["rows"]):
         status = "FAIL"

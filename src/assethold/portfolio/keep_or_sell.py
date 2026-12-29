@@ -3,10 +3,14 @@ from __future__ import annotations
 
 from datetime import date
 
-from assethold.modules.asset_value.anchors import _finite, _rate, fisher_real_rate
+import numpy as np
+
+from assethold.modules.asset_value.anchors import METHODS, _finite, _rate, fisher_real_rate
 from assethold.modules.asset_value.projection import building_block_real_return
 from assethold.portfolio.holding_review import check_currency, evidence_is_current
 
+# Allow floating-point noise at the interest and tax-basis limits only.
+MONEY_TOLERANCE = 1e-9
 CASES = ("base", "bad")
 NOTICE = "A calculation from your own inputs, not investment or tax advice."
 EVIDENCE = {"source": "text", "as_of": "date", "max_age_days": "days"}
@@ -26,11 +30,17 @@ LABELS = {
 
 
 def _mapping(value, label):
+    """Copy a record, normalizing only NumPy integer and float scalars."""
     if value is None:
         return {}
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a mapping")
-    return value
+    record = value.copy()
+    for key, item in value.items():
+        # timedelta64 is also an np.integer, but has dtype kind "m".
+        if isinstance(item, np.generic) and item.dtype.kind in "iuf":
+            record[key] = float(item) if item.dtype.kind == "f" else int(item)
+    return record
 
 
 def _missing(value):
@@ -75,8 +85,8 @@ def _evidence(data, today, issues, prefix=""):
             issues.append(f"The {prefix}evidence is stale or dated after the valuation")
 
 
-def _case(data, prefix, issues, years, inflation):
-    case = _mapping(data, prefix)
+def _case(case, prefix, issues, years, inflation):
+    """Get nominal growth from a base or bad case and the common horizon and inflation."""
     if not case:
         issues.append(f"Missing {prefix}case")
         return
@@ -87,16 +97,24 @@ def _case(data, prefix, issues, years, inflation):
     if "price_growth" in case:
         raise ValueError("Use only one price growth input per case")
     row = _mapping(case["projection"], "projection")
-    fields = {"asset_class": "text", "scenario": "text", "real_growth_pct_per_yr": "percent"}
-    reverts = row.get("method") not in ("cash_tbill", "bond_real_yield")
-    if reverts:
-        fields["price_vs_anchor_pct"] = "percent"
+    fields = {"asset_class": "text", "scenario": "text", "method": "text",
+              "real_growth_pct_per_yr": "percent"}
     _fields(row, fields, issues, prefix)
+    method = row.get("method")
+    if not _missing(method) and method not in METHODS:
+        raise ValueError("Unknown projection method")
+    fixed = method in ("cash_tbill", "bond_real_yield")
+    # Cash has no gap. A bond's reported gap is diagnostic only.
+    if not fixed or row.get("price_vs_anchor_pct") is not None:
+        _fields(row, {"price_vs_anchor_pct": "percent"}, issues, prefix)
     if issues:
         return
     # A project() row includes income and possibly fees and tax. Take only price.
     growth = _rate("real growth", row["real_growth_pct_per_yr"] / 100)
-    gap = row["price_vs_anchor_pct"] / 100 if reverts else None
+    if fixed:
+        # The entire return is yield. The case supplies that income separately.
+        return 0.0
+    gap = row["price_vs_anchor_pct"] / 100
     real = building_block_real_return(0, growth, gap, years)
     return (1 + real) * (1 + inflation) - 1
 
@@ -161,6 +179,7 @@ def _break_even(flows):
 
 
 def _calculate(h, case, years, growth, inflation, other):
+    """Apply validated holding and case amounts, whole years and rates above -1."""
     debt = h["debt"]
     taken = h["depreciation_taken"]
     today = _sale(h, h["value"], debt, taken)
@@ -171,11 +190,11 @@ def _calculate(h, case, years, growth, inflation, other):
         income = case["income"] * (1 + case["income_growth"]) ** year
         costs = case["costs"] * (1 + case["cost_growth"]) ** year
         interest = debt * h["loan_rate"]
-        principal = min(debt, h["loan_payment"] - interest)
+        principal = min(debt, max(0, h["loan_payment"] - interest))
         debt -= principal
         taxable = income - costs - interest - h["yearly_depreciation"]
         cash.append(income - costs - interest - principal - max(0, taxable) * h["income_tax"])
-        taken += h["yearly_depreciation"]
+        taken = min(h["tax_basis"], taken + h["yearly_depreciation"])
     end = _sale(h, h["value"] * (1 + growth) ** years, debt, taken)
     flows = [-today, *cash]
     flows[-1] += end
@@ -188,7 +207,13 @@ def _calculate(h, case, years, growth, inflation, other):
 
 
 def keep_or_sell(spec: dict) -> dict:
-    """Return both cases per holding, in input order if a comparison is incomplete."""
+    """Compare a nonempty list of holding records over 1 to 100 whole years.
+
+    Amounts and day counts are nonnegative, fractions are in [0, 1], and
+    growth rates exceed -1. Use finite Python or NumPy real scalars, integer
+    counts, dates or ISO date text. Missing evidence or amounts block ranking.
+    """
+    spec = _mapping(spec, "keep_or_sell")
     years = spec.get("years", 10)
     if type(years) is not int or not 1 <= years <= 100:
         raise ValueError("Provide 1 to 100 whole years")
@@ -228,13 +253,17 @@ def keep_or_sell(spec: dict) -> dict:
             raise ValueError("Unknown holding type")
         elif not _missing(h.get("kind")) and "penalty_today" in h:
             raise ValueError("Only deposits have an early penalty")
-        growth = {k: _case(h.get(k), k + " ", issues, years, rates["inflation"]) for k in CASES}
+        growth = {}
+        for k in CASES:
+            h[k] = _mapping(h.get(k), k + " case")
+            growth[k] = _case(h[k], k + " ", issues, years, rates["inflation"])
         row = dict(name=name or f"Holding {index}", issues=issues, days_to_cash=h.get("days_to_cash"),
                    base=None, bad=None)
         if not issues:
-            if h["loan_payment"] < h["debt"] * h["loan_rate"]:
+            if h["loan_payment"] + MONEY_TOLERANCE < h["debt"] * h["loan_rate"]:
                 raise ValueError("Loan payment must cover interest")
-            if h["depreciation_taken"] + years * h["yearly_depreciation"] > h["tax_basis"]:
+            total = h["depreciation_taken"] + years * h["yearly_depreciation"]
+            if total > h["tax_basis"] + MONEY_TOLERANCE:
                 raise ValueError("Depreciation exceeds the tax basis")
             for k in CASES:
                 row[k] = _calculate(h, h[k], years, growth[k], rates["inflation"], rates["other_use"])
