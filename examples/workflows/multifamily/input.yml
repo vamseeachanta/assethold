@@ -1,0 +1,76 @@
+# SYNTHETIC purchase. All amounts and rates are invented.
+basename: multifamily
+Analysis:
+  result_folder: examples/workflows/multifamily/outputs
+  file_name: multifamily-run
+
+multifamily:
+  outputs:
+    results_json: examples/workflows/multifamily/outputs/results.json
+  projects:
+    - Name: SYNTHETIC
+      hold_years: 10
+      unit_mix: [{number: 200, rent: 1000}]
+      rent_growth_rate: 4
+      expense_growth_rate: 3
+      entry:
+        # A null price needs a positive Cap_Rate. The model values unstressed
+        # entry NOI once and keeps that price for the whole sensitivity run.
+        Purchase_Price: 20000000
+        Cap_Rate: null
+        average_rent_per_unit: null
+        closing_cost: {amount: 1000000}
+        acquisition_fee: {percentage: 1, amount: null}
+        other_income_per_month: {parking: 40}
+        renovation_costs:
+          amount: 1000000
+          yearly_percent: [50, 50]
+          construction_management_fee: {yearly_percent: [7, 7]}
+        expenses_breakdown:
+          personnel: {per_unit_per_year: 1200}
+          general_and_administration: {per_unit_per_year: 200}
+          marketing: {per_unit_per_year: 150}
+          turnover: {per_unit_per_year: 200}
+          repair_and_maintenance: {per_unit_per_year: 500}
+          contract_servies: {per_unit_per_year: 175}
+          utilities: {per_unit_per_year: 775, reimbursments_per_unit_per_year: -225}
+          property_taxes: {per_unit_per_year: 1400}
+          insurance: {per_unit_per_year: 350}
+          capital_expense_reserve: {per_unit_per_year: 350}
+      exit:
+        Cap_Rate: 6
+        closing_cost_percentage: 2.5
+        disposition_fee: {percentage: 1, amount: null}
+      vacancy: {percent: 9}
+      property_management_fee: {percent_of_EGR: 3, amount: []}
+      asset_management_fee: {percent: 1}
+      finance:
+        loan:
+          Amount: 15000000
+          r: 6
+          Amortization: 30
+          annual_loan_payment: null
+          loan_fee_percent: 1
+        equity:
+          preferred_return_percent: 8
+          promotion_over_preferred_return_percent: 20
+          general_partner: {equity_percent: 5}
+          limited_partner: {equity_percent: null}
+      GPR: []
+      other_income: []
+      expenses: []
+      NOI: {amount: []}
+      renovation_costs: []
+      cash_flow:
+        principle_payment: []
+        interest_payment: []
+        free_cash_flow: []
+        cash_on_cash_return: []
+        unleveraged_cash_flow: []
+        leveraged_cash_flow: []
+      # Each list gives percent changes to one driver. The growth stress
+      # scales annual NOI growth. In results.json, noi_year_1 means NOI
+      # after one growth period. The first cash flow uses entry NOI.
+      sensitivity:
+        entry_Operating_Expenses: [0, 10]
+        entry_NOI_growth_rate: [0, 50]

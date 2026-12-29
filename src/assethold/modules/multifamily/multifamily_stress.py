@@ -4,6 +4,7 @@
 
 import copy
 import itertools
+from collections.abc import Mapping
 from typing import Any
 
 from assethold.modules.multifamily.multifamily_analysis import MultiFamily
@@ -34,8 +35,7 @@ SENSITIVITY_PARAMETERS = {
         "label": "Loan Interest Rate",
         "kind": "loan_rate",
     },
-    # NOI growth: in this config NOI is built from GPR/other-income/expenses
-    # (entry Cap_Rate is NULL), so the growth driver is rent_growth_rate.
+    # Use the explicit growth assumption or the implied annual NOI rates.
     "entry_NOI_growth_rate": {
         "label": "NOI Growth Rate",
         "kind": "noi_growth_rate",
@@ -48,97 +48,152 @@ SENSITIVITY_PARAMETERS = {
 }
 
 
-def _apply_percent_change(project: dict[str, Any], kind: str, percent: float) -> None:
-    """Apply a percent change to the raw inputs of a (deep-copied) project.
-
-    The project must be an unprocessed raw project dict (derived lists such as
-    GPR / NOI / cash_flow still empty) so the pipeline recomputes everything.
-    """
-    factor = 1 + percent / 100.0
-
+def _apply_percent_change(project: dict[str, Any], kind: str, percent: float) -> float:
+    """Scale a known raw project driver by a finite real percentage."""
+    percent = MultiFamily._check_inputs(percent, f"{kind} percent change", scalar=True)
+    # Check before scaling. A boolean rate multiplied by a float looks numeric.
+    MultiFamily._check_inputs(project)
+    if not percent:
+        return 0
+    factor = 1 + percent / 100
+    entry, noi = project["entry"], project["NOI"]
+    fixed_entry = entry.get("Cap_Rate") is not None and entry.get("Purchase_Price") is not None
     if kind == "operating_expenses":
-        breakdown = project["entry"]["expenses_breakdown"]
-        for category, fields in breakdown.items():
-            if not isinstance(fields, dict):
-                continue
-            for field_name, value in fields.items():
-                # `growth_rate` is a rate, not an expense level (issue #36 item b),
-                # so an "operating expenses ±X%" stress must not rescale it.
-                if field_name == "growth_rate":
-                    continue
-                if isinstance(value, (int, float)):
-                    fields[field_name] = value * factor
-
+        if fixed_entry or noi["amount"]:
+            raise ValueError("operating expenses do not drive fixed cap-rate or supplied NOI")
+        breakdown = entry["expenses_breakdown"]
+        total = 0
+        for category, fields in MultiFamily.EXPENSE_CATEGORIES:
+            for field in fields:
+                total += breakdown[category][field]
+                breakdown[category][field] *= factor
+        if not total:
+            raise ValueError("operating expenses have a zero base")
+        return 0
+    if kind == "noi_growth_rate":
+        if len(noi["amount"]) > 1:
+            raise ValueError("supplied NOI schedule overrides NOI growth")
+        if not noi["amount"] and not (entry.get("Cap_Rate") and noi.get("growth_rate") is not None):
+            return percent
+        driver, key = noi, "growth_rate"
     elif kind == "renovation_costs":
-        project["entry"]["renovation_costs"]["amount"] = (
-            project["entry"]["renovation_costs"]["amount"] * factor
-        )
-
+        driver, key = entry["renovation_costs"], "amount"
     elif kind == "loan_rate":
-        project["finance"]["loan"]["r"] = project["finance"]["loan"]["r"] * factor
-
-    elif kind == "noi_growth_rate":
-        project["rent_growth_rate"] = project["rent_growth_rate"] * factor
-
+        driver, key = project["finance"]["loan"], "r"
+        if driver.get("annual_loan_payment") is not None:
+            if driver["annual_loan_payment"] != MultiFamily._annual_payment(driver):
+                raise ValueError("stale annual_loan_payment disagrees with loan terms")
+            driver["annual_loan_payment"] = None
     elif kind == "exit_cap_rate":
-        project["exit"]["Cap_Rate"] = project["exit"]["Cap_Rate"] * factor
+        driver, key = project["exit"], "Cap_Rate"
+    else:
+        raise ValueError(f"unknown sensitivity kind {kind}")
+    if not driver.get(key):
+        raise ValueError(f"{kind} has a missing or zero base")
+    driver[key] *= factor
+    return 0
 
-    else:  # pragma: no cover - guarded by SENSITIVITY_PARAMETERS keys
-        raise ValueError(f"Unknown sensitivity kind: {kind}")
+
+def calculate_project(
+    raw_project: object, changes: Mapping[str, float | None] | None = None,
+    *, base_price: float | None = None,
+) -> dict[str, Any]:
+    """Price a raw project dict with optional finite percent changes by driver.
+
+    Sweeps pass the positive baseline price. A standalone stress with a
+    missing purchase price values the unstressed NOI before changing inputs.
+    """
+    if not isinstance(raw_project, dict):
+        return {"status": "not available", "reason": "missing project inputs"}
+    project = copy.deepcopy(raw_project)
+    model = MultiFamily()
+    try:
+        if changes is not None and not isinstance(changes, Mapping):
+            raise ValueError("changes must map sensitivity keys to percentages")
+        get_sensitivity_arrays(project)
+        if (changes and base_price is None
+                and project["entry"].get("Purchase_Price") is None):
+            baseline = copy.deepcopy(project)
+            model.add_missing_inputs({"projects": [baseline]})
+            base_price = baseline["entry"]["Purchase_Price"]
+        implied_change = 0.0
+        for key, percent in (changes or {}).items():
+            kind = SENSITIVITY_PARAMETERS[key]["kind"]
+            if percent is None:
+                raise ValueError(f"missing percent change for {key}")
+            change = _apply_percent_change(project, kind, percent)
+            if change:
+                implied_change = change
+        config = {"projects": [project]}
+        model.add_missing_inputs(
+            config, noi_growth_change=implied_change, base_price=base_price
+        )
+        model.get_metrics(config)
+    except KeyError as exc:
+        return {"status": "not available", "reason": f"missing input {exc}"}
+    except (ValueError, TypeError, ArithmeticError, AttributeError) as exc:
+        return {"status": "not available", "reason": f"invalid project input: {exc}"}
+    return project
 
 
-def _compute_metrics_for_project(raw_project: dict[str, Any]) -> dict[str, Any]:
-    """Run the full underwriting pipeline on a single raw project and return
-    its IRR / equity-multiple / DSCR. Reuses the existing MultiFamily methods."""
-    mf = MultiFamily()
-    config = {"projects": [copy.deepcopy(raw_project)]}
-    config = mf.add_missing_inputs(config)
-    config = mf.get_metrics(config)
-    project = config["projects"][0]
+def _metrics(project: dict[str, Any]) -> dict[str, Any]:
+    """NOI index 1 follows entry NOI (index 0), which funds the first cash flow."""
+    if project.get("status") == "not available":
+        return project
     return {
         "irr": project["cash_flow"]["irr"],
         "equity_multiple": project["cash_flow"]["equity_multiple"],
         "dscr": project["finance"]["loan"]["dscr"],
+        "noi_year_1": project["NOI"]["amount"][1],
     }
 
 
 def get_sensitivity_arrays(project: dict[str, Any]) -> dict[str, list[float]]:
-    """Return the {parameter_key: [percent, ...]} sensitivity arrays from the
-    project config, restricted to known/non-empty parameters."""
-    sensitivity = project.get("sensitivity", {}) or {}
+    """Read known nonempty lists of finite real percentages from a project dict."""
+    if not isinstance(project, dict):
+        raise ValueError("expected a project mapping")
+    sensitivity = project.get("sensitivity", {})
+    if not isinstance(sensitivity, dict):
+        raise ValueError("sensitivity must map parameters to lists of percentages")
     arrays: dict[str, list[float]] = {}
     for key, deltas in sensitivity.items():
         if key not in SENSITIVITY_PARAMETERS:
             continue
-        if not deltas:
-            continue
-        arrays[key] = list(deltas)
+        if not isinstance(deltas, list):
+            raise ValueError(f"sensitivity.{key} must be a list of percentages")
+        if deltas:
+            arrays[key] = [
+                MultiFamily._check_inputs(delta, f"{key} percent change", scalar=True)
+                for delta in deltas
+            ]
     return arrays
 
 
-def run_one_way_sensitivity(raw_project: dict[str, Any]) -> list[dict[str, Any]]:
-    """One-way (tornado) sensitivity: vary each parameter independently while
-    holding the others at base, sweeping each parameter's percent-change array.
+def run_one_way_sensitivity(
+    raw_project: dict[str, Any], *, base_price: float | None = None
+) -> list[dict[str, Any]]:
+    """Sweep finite percent lists at one positive, unstressed purchase price.
 
-    Returns a list of result rows (dicts) suitable for a report table::
-
-        {parameter, label, percent_change, irr, equity_multiple, dscr}
+    Each requested case gets a row even when the purchase cannot be priced.
     """
-    raw_project = copy.deepcopy(raw_project)
     arrays = get_sensitivity_arrays(raw_project)
+    if base_price is None:
+        baseline = calculate_project(raw_project)
+        if baseline.get("status") != "not available":
+            base_price = baseline["entry"]["Purchase_Price"]
     rows: list[dict[str, Any]] = []
     for key, deltas in arrays.items():
         label = SENSITIVITY_PARAMETERS[key]["label"]
-        kind = SENSITIVITY_PARAMETERS[key]["kind"]
         for percent in deltas:
-            stressed = copy.deepcopy(raw_project)
-            _apply_percent_change(stressed, kind, percent)
-            metrics = _compute_metrics_for_project(stressed)
+            case = (
+                calculate_project(raw_project, {key: percent}, base_price=base_price)
+                if base_price is not None else baseline
+            )
             rows.append({
                 "parameter": key,
                 "label": label,
                 "percent_change": percent,
-                **metrics,
+                **_metrics(case),
             })
     return rows
 
@@ -175,11 +230,42 @@ def run_stress_tests(config_filename: str = "multifamily_2.yaml", project_index:
         }
     """
     mf = MultiFamily()
-    config = mf.get_config_data(config_filename)
-    raw_project = copy.deepcopy(config["projects"][project_index])
+    try:
+        config = mf.get_config_data(config_filename) or {}
+    except FileNotFoundError:
+        return {"status": "not available", "reason": "missing project file"}
+    settings = config.get("multifamily", config)
+    if settings.get("stale"):
+        return {"status": "not available", "reason": "stale project inputs"}
+    projects = settings.get("projects") or []
+    if not 0 <= project_index < len(projects):
+        return {"status": "not available", "reason": "missing project"}
+    raw_project = projects[project_index]
+    return stress_project(raw_project, calculate_project(raw_project), mode)
 
-    base = _compute_metrics_for_project(raw_project)
-    arrays = get_sensitivity_arrays(raw_project)
+
+def stress_project(
+    raw_project: dict[str, Any], project: dict[str, Any], mode: str = "one_way"
+) -> dict[str, Any]:
+    """Sweep a raw project and its priced baseline in one_way or grid mode."""
+    if not isinstance(project, dict) or not isinstance(raw_project, dict):
+        return {"status": "not available", "reason": "missing project inputs"}
+    if project.get("status") == "not available":
+        return project
+    if not isinstance(mode, str) or mode not in ("one_way", "grid"):
+        return {"status": "not available", "reason": "expected one_way or grid mode"}
+    try:
+        price = MultiFamily._check_inputs(
+            project["entry"]["Purchase_Price"], "Purchase_Price", scalar=True
+        )
+        if price <= 0:
+            raise ValueError("Purchase_Price must be positive")
+        base = _metrics(project)
+        arrays = get_sensitivity_arrays(raw_project)
+    except (KeyError, ValueError, TypeError, IndexError) as exc:
+        return {"status": "not available", "reason": f"invalid stress inputs: {exc}"}
+    if not arrays:
+        return {"status": "not available", "reason": "no sensitivity changes supplied"}
     parameter_order = list(arrays.keys())
 
     result: dict[str, Any] = {
@@ -190,8 +276,8 @@ def run_stress_tests(config_filename: str = "multifamily_2.yaml", project_index:
     }
 
     if mode == "one_way":
-        result["rows"] = run_one_way_sensitivity(raw_project)
-        result["shape"] = (sum(len(v) for v in arrays.values()),)
+        result["rows"] = run_one_way_sensitivity(raw_project, base_price=price)
+        result["shape"] = (len(result["rows"]),)
         return result
 
     # mode == "grid": full Cartesian product of the percent-change arrays
@@ -201,13 +287,8 @@ def run_stress_tests(config_filename: str = "multifamily_2.yaml", project_index:
     rows: list[dict[str, Any]] = []
     delta_lists = [arrays[k] for k in parameter_order]
     for combo in itertools.product(*delta_lists):
-        stressed = copy.deepcopy(raw_project)
-        for key, percent in zip(parameter_order, combo):
-            kind = SENSITIVITY_PARAMETERS[key]["kind"]
-            _apply_percent_change(stressed, kind, percent)
-        metrics = _compute_metrics_for_project(stressed)
-        row = {key: percent for key, percent in zip(parameter_order, combo)}
-        row.update(metrics)
+        row = dict(zip(parameter_order, combo))
+        row.update(_metrics(calculate_project(raw_project, row, base_price=price)))
         rows.append(row)
 
     result["rows"] = rows
