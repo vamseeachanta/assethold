@@ -47,6 +47,29 @@ def price_input(tmp_path, monkeypatch):
     return make
 
 
+def test_first_fetch_covers_weekends_and_holidays(tmp_path, monkeypatch):
+    fetcher = MarketDataFetcher(cache_dir=tmp_path)
+
+    def history(ticker, start, end, use_cache):
+        # The end date is exclusive. Remove one synthetic holiday per 25 weekdays.
+        days = pd.bdate_range(start, end, inclusive="left")
+        sessions = days.delete(range(0, len(days), 25))
+        return pd.DataFrame({"date": sessions, "close": range(100, 100 + len(sessions))})
+
+    monkeypatch.setattr(fetcher._source, "fetch", history)
+    monkeypatch.setattr(fetcher._insider, "fetch", lambda _: None)
+    monkeypatch.setattr(
+        fetcher,
+        "_fetch_info",
+        lambda _: {"fiftyTwoWeekLow": 100, "fiftyTwoWeekHigh": 500},
+    )
+    snap = fetcher.fetch("SYN")
+    # The last 200 consecutive closes average (last + last - 199) / 2.
+    assert snap.sma_200 == pytest.approx(snap.current_price - 99.5)
+    pos = Position("SYNTHETIC", "", "SYN", 1, True, None)
+    assert SignalEngine().score(pos, snap).score is not None
+
+
 @pytest.mark.parametrize(
     "options,reason",
     [

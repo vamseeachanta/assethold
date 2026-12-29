@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from math import isfinite
+from math import ceil, isfinite
 from pathlib import Path
 from typing import Any, Optional
 
@@ -261,7 +261,10 @@ class MarketDataFetcher:
 
             fetch_start = (last_date + _dt.timedelta(days=1)).strftime("%Y-%m-%d")
         else:
-            start_dt = _dt.date.today() - _dt.timedelta(days=self._history_days + 30)
+            # The source takes calendar dates. Allow for weekends before
+            # adding the holiday buffer for the initial trading sessions.
+            calendar_days = ceil(self._history_days * 7 / 5) + 30
+            start_dt = today - timedelta(days=calendar_days)
             fetch_start = start_dt.strftime("%Y-%m-%d")
 
         fetch_end = today.strftime("%Y-%m-%d")
