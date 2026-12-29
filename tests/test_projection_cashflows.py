@@ -38,7 +38,8 @@ def test_contributions_grow_with_the_path():
 
 def test_dividends_compound_at_each_payment():
     paths = simulate_paths(FLAT, horizon_days=252, n_paths=2, model="bootstrap", seed=3,
-                           start_value=1000.0, dividend_yield=0.04, dividend_every_days=63)
+                           start_value=1000.0, dividend_yield=0.04, dividend_every_days=63,
+                           return_basis='price_only')
     # Four quarterly payments of 4 % / 4 = 1 %, each reinvested.
     assert paths[0, 62] == pytest.approx(1000.0)
     assert paths[0, 63] == pytest.approx(1010.0)
@@ -88,7 +89,10 @@ def test_invalid_cash_flow_inputs_are_refused(kwargs, match):
 def test_outlook_table_names_the_cash_flows():
     out = project_horizons(FLAT, start_value=100.0, horizons={"1-year": 252}, n_paths=4,
                            model="bootstrap", seed=4, contribution=50.0,
-                           contribution_every_days=21, dividend_yield=0.03)
+                           contribution_every_days=21, dividend_yield=0.03,
+                           return_basis='price_only')
+    # 3% / 4 = 0.75% per quarter on the price-only history.
+    assert out['1-year'].meta['return_basis'] == 'price_only'
     text = format_outlook_table(out)
     assert ("Cash flows (values above include them): contribution $50 every 21 trading days; "
             "dividends 3 % a year reinvested every 63 trading days") in text
@@ -98,3 +102,17 @@ def test_outlook_table_without_cash_flows_has_no_cash_flow_line():
     out = project_horizons(FLAT, start_value=100.0, horizons={"1-year": 252}, n_paths=4,
                            model="bootstrap", seed=4)
     assert "Cash flows" not in format_outlook_table(out)
+
+
+@pytest.mark.parametrize("basis", [{}, {"return_basis": "total_return"}])
+def test_dividends_require_explicit_price_only_returns(basis):
+    # 100 × 1.01 = 101 already includes income. Adding 0.01 / 252 again gives 101.004.
+    with pytest.raises(ValueError, match="not available.*price_only"):
+        project_value([0.01], 1, 100, model="bootstrap", dividend_every_days=1,
+                      dividend_yield=0.01, **basis)
+
+
+def test_incomplete_history_is_unavailable():
+    # 100 × 1.01 × unknown does not establish the return distribution.
+    with pytest.raises(ValueError, match="not available.*historical_returns"):
+        simulate_paths([0.01, np.nan], 1, model="bootstrap")

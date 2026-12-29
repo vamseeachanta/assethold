@@ -28,7 +28,7 @@ Cash flows (issue #13) are caller inputs and off by default:
 ``contribution_every_days`` steps, and ``dividend_yield`` (annual fraction)
 is reinvested every ``dividend_every_days`` steps as a payment of
 ``dividend_yield * dividend_every_days / 252`` of the value. Pass a
-dividend yield only with price-only returns; total-return (adjusted)
+dividend yield only with explicit ``return_basis="price_only"``; total-return (adjusted)
 histories already hold the dividends.
 
 All randomness flows through an explicit ``numpy`` ``Generator`` seeded
@@ -252,6 +252,7 @@ def simulate_paths(
     dividend_yield: float = 0.0,
     dividend_every_days: int = 63,
     window_days: Optional[int] = None,
+    return_basis: Optional[str] = None,
 ) -> np.ndarray:
     """Simulate Monte Carlo value paths from historical daily returns.
 
@@ -284,7 +285,9 @@ def simulate_paths(
         Steps between contributions; required when ``contribution`` > 0.
     dividend_yield:
         Annual dividend yield as a fraction (0.03 for 3 %), reinvested.
-        Use only with price-only returns. Default 0.
+        Default 0. A positive yield requires explicit price-only returns.
+    return_basis:
+        "price_only", "total_return" or unspecified. Total returns include dividends.
     dividend_every_days:
         Steps between dividend payments (63, about quarterly, by default).
     window_days:
@@ -309,13 +312,17 @@ def simulate_paths(
         raise ValueError("n_paths must be >= 1")
 
     r = np.asarray(historical_returns, dtype=float)
-    r = r[np.isfinite(r)]
-    if r.size == 0:
-        raise ValueError("historical_returns has no finite observations")
+    if not r.size or not np.isfinite(r).all():
+        raise ValueError("not available: historical_returns missing or non-finite")
 
     if block_length is not None and model != "block_bootstrap":
         raise ValueError("block_length only applies to model 'block_bootstrap'")
     _check_cash_flows(contribution, contribution_every_days, dividend_yield, dividend_every_days)
+    if return_basis not in (None, "price_only", "total_return"):
+        raise ValueError("not available: unknown return_basis")
+    if dividend_yield and return_basis != "price_only":
+        raise ValueError("not available: dividend_yield requires return_basis='price_only' "
+                         "because total returns already include dividends")
     window = _check_window(window_days, r.size)
 
     rng = np.random.default_rng(seed)
@@ -450,6 +457,7 @@ def project_value(
     dividend_yield: float = 0.0,
     dividend_every_days: int = 63,
     window_days: Optional[int] = None,
+    return_basis: Optional[str] = None,
 ) -> ProjectionResult:
     """Project future value with percentile bands over one horizon.
 
@@ -469,6 +477,7 @@ def project_value(
         block_length=block_length,
         contribution=contribution,
         contribution_every_days=contribution_every_days,
+        return_basis=return_basis,
         dividend_yield=dividend_yield,
         dividend_every_days=dividend_every_days,
         window_days=window_days,
@@ -504,6 +513,7 @@ def project_value(
             "contribution": float(contribution),
             "contribution_every_days": contribution_every_days,
             "total_contributed": float(contribution) * n_payments,
+            "return_basis": return_basis,
             "dividend_yield": float(dividend_yield),
             "dividend_every_days": int(dividend_every_days),
             "window_days": None if window_days is None else int(window_days),
@@ -525,6 +535,7 @@ def project_horizons(
     dividend_yield: float = 0.0,
     dividend_every_days: int = 63,
     window_days: Optional[int] = None,
+    return_basis: Optional[str] = None,
 ) -> dict[str, ProjectionResult]:
     """Project across several named horizons (issue #28 outlook table).
 
@@ -545,6 +556,7 @@ def project_horizons(
             block_length=block_length,
             contribution=contribution,
             contribution_every_days=contribution_every_days,
+            return_basis=return_basis,
             dividend_yield=dividend_yield,
             dividend_every_days=dividend_every_days,
             window_days=window_days,
