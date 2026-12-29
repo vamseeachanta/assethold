@@ -242,14 +242,15 @@ class TestFilterOptionChain:
         )
         assert all(filtered["delta"].abs() <= 0.40)
 
-    def test_filter_ignores_delta_when_column_absent(self, sample_calls_no_delta_df):
+    def test_filter_requires_delta_when_limit_set(self, sample_calls_no_delta_df):
         filtered = filter_option_chain(
             calls_df=sample_calls_no_delta_df,
             days_to_expiry=60,
             max_delta=0.30,
         )
-        # No delta column → filter skipped, all rows returned
-        assert len(filtered) == len(sample_calls_no_delta_df)
+        # None of the three rows has a delta to compare with 0.30.
+        assert filtered.empty
+        assert "not available" in filtered.attrs["reason"]
 
     def test_combined_filters(self, sample_calls_df):
         filtered = filter_option_chain(
@@ -512,3 +513,28 @@ class TestAnalyseCoveredCalls:
         # mid price for first row: (6.30 + 6.70) / 2 = 6.50
         # (matches lastPrice in sample data, so we just check it's in the table)
         assert len(result) > 0
+
+
+@pytest.mark.parametrize("shares", [0, None])
+def test_uncovered_holding_has_no_rows(shares, sample_calls_df):
+    # Neither zero nor an unknown share count establishes coverage.
+    mock = MagicMock()
+    mock.info = {"regularMarketPrice": 100}
+    mock.options = (DAYS_45.isoformat(),)
+    mock.option_chain.return_value.calls = sample_calls_df
+    with patch("assethold.options.covered_call.yf.Ticker", return_value=mock):
+        result = analyse_covered_calls([{"ticker": "SYNTHETIC", "shares": shares}], today=TODAY)
+    assert result.empty
+    assert "not available" in result.attrs["reason"] and "shares" in result.attrs["reason"]
+
+
+def test_minimum_uses_displayed_premium_per_share():
+    # Midpoints (0.10 + 0.20)/2 = 0.15 and (0.90 + 1.10)/2 = 1.00.
+    # Only the second clears $1/share, regardless of the last trade.
+    chain = pd.DataFrame({"strike": [101, 102], "lastPrice": [2, 0.1],
+                          "bid": [0.1, 0.9], "ask": [0.2, 1.1]})
+    filtered = filter_option_chain(chain, 45, min_premium=1)
+    assert filtered.strike.tolist() == [102]
+    result = build_covered_call_table("SYNTHETIC", 100, filtered, DAYS_45, TODAY)
+    assert result.premium.tolist() == [1.0]
+    assert result.premium_per_share.tolist() == [1.0]

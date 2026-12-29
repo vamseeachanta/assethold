@@ -58,6 +58,21 @@ class MarketDataResult:
     county_supported: bool    # True if assessor integration is available
 
 
+def sale_medians(
+    sales: List[ComparableSale], supplied: dict | None = None,
+) -> tuple[Optional[float], Optional[float]]:
+    """Compute each median independently, before rounding for display."""
+    prices = [sale.sale_price for sale in sales]
+    rates = [rate for sale in sales if (rate := sale.price_per_sqft) is not None]
+    price = statistics.median(prices) if prices else None
+    rate = statistics.median(rates) if rates else None
+    for name, actual in (("median_comp_price", price), ("median_price_per_sqft", rate)):
+        stated = (supplied or {}).get(name)
+        if stated is not None and (actual is None or round(float(stated), 2) != round(actual, 2)):
+            raise ValueError(f"not available: {name} disagrees with comparable_sales")
+    return price, rate
+
+
 class MarketDataProvider:
     """
     Retrieves market data (assessment values and comparable sales) for
@@ -105,25 +120,8 @@ class MarketDataProvider:
             and self._is_supported_county(property_.county, property_.state)
         )
 
-        median_price: Optional[float] = None
-        median_psf: Optional[float] = None
-        source: str
-
-        if comps:
-            prices = [c.sale_price for c in comps]
-            median_price = statistics.median(prices)
-
-            psf_values = [
-                c.price_per_sqft
-                for c in comps
-                if c.price_per_sqft is not None
-            ]
-            if psf_values:
-                median_psf = statistics.median(psf_values)
-
-            source = "comparable_sales"
-        else:
-            source = "tax_assessment_fallback"
+        median_price, median_psf = sale_medians(comps)
+        source = "comparable_sales" if comps else "tax_assessment_fallback"
 
         return MarketDataResult(
             assessed_value=assessed,

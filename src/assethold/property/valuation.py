@@ -21,16 +21,29 @@ Methodology:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Dict, Optional
+from dataclasses import dataclass
+from datetime import date
+from math import isfinite
+from typing import Dict
 
 from assethold.property.property_model import Property
 from assethold.property.spatial_factors import SpatialFactors
-from assethold.property.market_data import MarketDataResult
+from assethold.property.market_data import MarketDataResult, sale_medians
 
 
 # Maximum spatial adjustment (±%) applied when composite_score = 0 or 1
 _MAX_ADJUSTMENT_PCT: float = 15.0
+
+# Screening assumptions, reported alongside the estimate.
+_MAX_AGE_DAYS = 365
+_RECENT_DAYS = 180
+_NEARBY_M = 1000
+_MAX_SPREAD = 0.20
+CONFIDENCE_RULES = (
+    f"High confidence requires at least three sales within {_RECENT_DAYS} days "
+    f"and {_NEARBY_M:,} m, with a price range at most {_MAX_SPREAD:.0%} of the median. "
+    f"Sales older than {_MAX_AGE_DAYS} days make the estimate unavailable."
+)
 
 # Confidence band half-width by confidence level
 _CONFIDENCE_BANDS: Dict[str, float] = {
@@ -72,6 +85,8 @@ class ValuationResult:
 
     factor_scores: Dict[str, float]  # individual spatial scores
     disclaimer: str
+    as_of: str | None = None
+    assumptions: tuple[str, ...] = ("flood_zone", "traffic", "school", "transit", "park", "commercial")
 
 
 class ValuationEngine:
@@ -90,6 +105,7 @@ class ValuationEngine:
         property_: Property,
         spatial_factors: SpatialFactors,
         market_data: MarketDataResult,
+        as_of: date | None = None,
     ) -> ValuationResult:
         """
         Produce a ValuationResult for the given property.
@@ -98,6 +114,7 @@ class ValuationEngine:
             property_:       Subject property.
             spatial_factors: Output from SpatialFactorExtractor.
             market_data:     Output from MarketDataProvider.
+            as_of:           Date for measuring sale ages, defaulting to today.
 
         Returns:
             ValuationResult with estimated range and factor breakdown.
@@ -113,7 +130,8 @@ class ValuationEngine:
 
         adjusted_mid = base_value * (1.0 + spatial_adj_pct / 100.0)
 
-        confidence = self._determine_confidence(market_data)
+        as_of = as_of or date.today()
+        confidence = self._determine_confidence(market_data, as_of, base_value)
         band = _CONFIDENCE_BANDS[confidence]
 
         low = adjusted_mid * (1.0 - band)
@@ -138,6 +156,7 @@ class ValuationEngine:
             data_source=market_data.data_source,
             factor_scores=factor_scores,
             disclaimer=_DISCLAIMER,
+            as_of=as_of.isoformat(),
         )
 
     # ------------------------------------------------------------------
@@ -151,12 +170,16 @@ class ValuationEngine:
         Priority: median comparable sale price → assessed value.
         Raises ValuationError if neither is available.
         """
-        if market_data.median_comp_price is not None:
-            return market_data.median_comp_price
+        try:
+            price, _ = sale_medians(market_data.comparable_sales, vars(market_data))
+        except ValueError as exc:
+            raise ValuationError(str(exc)) from exc
+        if price is not None:
+            return price
         if market_data.assessed_value is not None:
             return market_data.assessed_value
         raise ValuationError(
-            "Cannot compute valuation: no base value available "
+            "not available: missing base value "
             "(median comp price and assessed value are both None)"
         )
 
@@ -170,17 +193,36 @@ class ValuationEngine:
         """
         return (composite_score - 0.5) * self._max_adj * 2.0
 
-    def _determine_confidence(self, market_data: MarketDataResult) -> str:
-        """
-        Assign a confidence level based on data quality.
+    def _determine_confidence(self, market_data: MarketDataResult, as_of: date, median: float) -> str:
+        """Screening assumptions, measured against the valuation date.
 
-        High:   3+ comparable sales in a supported county.
-        Medium: 1-2 comps, or assessed value in a supported county.
-        Low:    no comps and unsupported county (assessment only fallback).
+        Reject sales over 365 days old. High requires at least three sales
+        within 180 days and 1 km, with price range at most 20% of the median.
         """
-        n_comps = len(market_data.comparable_sales)
-        if n_comps >= 3 and market_data.county_supported:
+        sales = market_data.comparable_sales
+        if not sales:
+            return "low"
+        ages = []
+        for sale in sales:
+            if not isfinite(sale.sale_price) or sale.sale_price <= 0:
+                raise ValuationError("not available: invalid sale_price")
+            if not isfinite(sale.distance_m) or sale.distance_m < 0:
+                raise ValuationError("not available: invalid distance_m")
+            try:
+                age = (as_of - date.fromisoformat(sale.sale_date)).days
+            except (TypeError, ValueError) as exc:
+                raise ValuationError("not available: invalid sale_date") from exc
+            if age < 0:
+                raise ValuationError("not available: future sale_date")
+            if age > _MAX_AGE_DAYS:
+                raise ValuationError(f"not available: stale sale_date exceeds {_MAX_AGE_DAYS} days")
+            ages.append(age)
+        prices = [sale.sale_price for sale in sales]
+        if (
+            len(sales) >= 3
+            and max(ages) <= _RECENT_DAYS
+            and max(sale.distance_m for sale in sales) <= _NEARBY_M
+            and max(prices) - min(prices) <= _MAX_SPREAD * median
+        ):
             return "high"
-        if n_comps >= 1 or market_data.county_supported:
-            return "medium"
-        return "low"
+        return "medium" if len(sales) >= 2 else "low"

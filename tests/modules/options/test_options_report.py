@@ -29,6 +29,7 @@ def _cfg(tmp_path, filters):
         "basename": "options",
         "options": {
             "ticker": "SYNTH",
+            "shares": 100,
             "current_price": 500.0,
             "today": "2026-01-02",
             "expiry": "2026-02-01",

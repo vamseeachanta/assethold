@@ -4,6 +4,7 @@ TDD: red → green → refactor
 
 NOTE: Output is an estimated range, NOT a certified appraisal.
 """
+from datetime import date
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -141,6 +142,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert isinstance(result, ValuationResult)
 
@@ -152,6 +154,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         # Base value should be anchored near median comp price
         assert result.data_source == "comparable_sales"
@@ -193,6 +196,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=perfect_sf,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert result.spatial_adjustment_pct >= 0.0
 
@@ -220,6 +224,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=poor_sf,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert result.spatial_adjustment_pct <= 0.0
 
@@ -231,6 +236,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         range_width_pct = (
             (result.estimated_value_high - result.estimated_value_low)
@@ -247,6 +253,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert "flood_zone" in result.factor_scores
         assert "traffic" in result.factor_scores
@@ -260,6 +267,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert result.disclaimer
         assert len(result.disclaimer) > 20

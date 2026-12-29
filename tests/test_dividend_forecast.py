@@ -32,7 +32,9 @@ class TestDividendGrowthModel:
             growth_rate=0.05,
             required_return=0.10,
         )
-        assert result.fair_value == 0.0
+        # 0 × (1 + g) = 0, so there is no dividend stream to value.
+        assert result.fair_value is None
+        assert "method does not apply" in result.reason
 
 
 class TestDividendForecast:

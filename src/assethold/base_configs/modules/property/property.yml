@@ -61,8 +61,6 @@ property:
         sale_date: '2025-03-05'
         building_sqft: 2000
         distance_m: 510.0
-    median_comp_price: 315000.0
-    median_price_per_sqft: 157.5
     data_source: comparable_sales
     county_supported: true
   outputs:

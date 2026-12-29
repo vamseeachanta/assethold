@@ -148,10 +148,11 @@ class TestFilterOptionChain:
         result = filter_option_chain(chain, days_to_expiry=30, max_delta=0.45)
         assert len(result) == 2
 
-    def test_delta_column_absent_ignores_max_delta(self, sample_chain):
-        # No 'delta' column — max_delta should be silently ignored
+    def test_delta_column_absent_cannot_clear_limit(self, sample_chain):
+        # No row can demonstrate |delta| <= 0.3.
         result = filter_option_chain(sample_chain, days_to_expiry=30, max_delta=0.3)
-        assert len(result) == 4
+        assert result.empty
+        assert "delta" in result.attrs["reason"]
 
 
 # ---------------------------------------------------------------------------

@@ -8,8 +8,8 @@ from assethold.modules import workflow_io
 from assethold.modules.workflow_io import SCREENING_STATUSES, output_root, write_summary
 
 
-def test_statuses_are_the_three_verdicts():
-    assert SCREENING_STATUSES == ("PASS", "FLAG", "FAIL")
+def test_statuses_include_missing_evidence_and_thresholds():
+    assert SCREENING_STATUSES == ("PASS", "FLAG", "FAIL", "NO_VERDICT", "NOT_AVAILABLE")
 
 
 @pytest.mark.parametrize("status", SCREENING_STATUSES)

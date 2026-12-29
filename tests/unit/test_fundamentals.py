@@ -105,11 +105,11 @@ class TestFundamentalsScorer:
 
     def test_score_all_none(self):
         data = {"pe": None, "pb": None, "ev_ebitda": None}
-        assert self.scorer.score(data) == 0.0
+        assert self.scorer.score(data) is None  # No ratios means no composite.
 
     def test_score_missing_keys(self):
-        data = {"ticker": "AAPL"}
-        assert self.scorer.score(data) == 0.0
+        data = {"ticker": "SYNTHETIC"}
+        assert self.scorer.score(data) is None  # No ratios means no composite.
 
     def test_score_mixed_values(self):
         data = {"pe": 12.0, "pb": 4.0, "ev_ebitda": 25.0}

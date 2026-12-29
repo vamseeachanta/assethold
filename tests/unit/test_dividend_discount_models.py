@@ -100,3 +100,9 @@ class TestMultiStageDDM:
     def test_stage_with_zero_years_raises(self):
         with pytest.raises(ValueError, match="at least 1 year"):
             multi_stage_ddm(1.0, [(0.10, 0)], 0.04, 0.10)
+
+
+def test_zero_forward_dividend_has_no_gordon_value():
+    # D1 = 0 means there is no forward dividend stream to discount.
+    with pytest.raises(ValueError, match="method does not apply"):
+        gordon_growth_value(0, 0.10, 0.05)

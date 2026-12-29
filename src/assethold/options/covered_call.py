@@ -17,6 +17,7 @@ analyse_covered_calls           -- top-level entry: holdings → ranked table
 # Standard library
 import logging
 from datetime import date
+from math import isfinite
 from typing import Any, Dict, List, Optional
 
 # Third-party
@@ -107,6 +108,30 @@ def calculate_if_called_return_annual(
 # Filter helper
 # ---------------------------------------------------------------------------
 
+def has_shares(shares: Any) -> bool:
+    """Require a positive holding before screening per-share quotes."""
+    try:
+        count = float(shares)
+        return isfinite(count) and count > 0
+    except (ValueError, TypeError):
+        return False
+
+
+def _numeric(calls: pd.DataFrame, column: str) -> pd.Series:
+    if column not in calls:
+        return pd.Series(index=calls.index, dtype=float)
+    values = pd.to_numeric(calls[column], errors="coerce")
+    return values.where(values.abs() < float("inf"))
+
+
+def _premium_per_share(calls: pd.DataFrame) -> pd.Series:
+    """Use the same per-share quote for both filtering and reporting."""
+    bid, ask = _numeric(calls, "bid"), _numeric(calls, "ask")
+    last = _numeric(calls, "lastPrice")
+    midpoint = (bid + ask) / 2
+    return midpoint.where((bid > 0) & (ask > 0), last.where(last > 0))
+
+
 def filter_option_chain(
     calls_df: pd.DataFrame,
     days_to_expiry: int,
@@ -126,25 +151,34 @@ def filter_option_chain(
         Minimum acceptable DTE.  Rows are dropped when
         days_to_expiry < min_days_to_expiry.
     min_premium:
-        Minimum option premium (uses ``lastPrice`` column).
+        Minimum premium per share, using the reported midpoint or last trade.
     max_delta:
-        Maximum absolute delta.  Ignored when the ``delta`` column is absent.
+        Maximum absolute delta. Missing deltas cannot satisfy the limit.
     """
-    if calls_df.empty:
-        return calls_df.copy()
-
+    if days_to_expiry <= 0:
+        expired = calls_df.iloc[:0].copy()
+        expired.attrs["reason"] = "not available: expired option chain"
+        return expired
     if days_to_expiry < min_days_to_expiry:
-        return calls_df.iloc[0:0].copy()
+        return calls_df.iloc[:0].copy()
 
-    mask = pd.Series([True] * len(calls_df), index=calls_df.index)
+    premium = _premium_per_share(calls_df)
+    mask = premium >= min_premium
+    reasons = []
+    if calls_df.empty:
+        reasons.append("empty option chain")
+    if premium.isna().any():
+        reasons.append("missing premium per share")
+    if max_delta is not None:
+        delta = _numeric(calls_df, "delta")
+        if delta.isna().any():
+            reasons.append("missing delta for max_delta limit")
+        mask &= delta.abs() <= max_delta
 
-    if "lastPrice" in calls_df.columns and min_premium > 0.0:
-        mask &= calls_df["lastPrice"] >= min_premium
-
-    if max_delta is not None and "delta" in calls_df.columns:
-        mask &= calls_df["delta"].abs() <= max_delta
-
-    return calls_df.loc[mask].copy()
+    filtered = calls_df.loc[mask].copy()
+    if reasons:
+        filtered.attrs["reason"] = "not available: " + ", ".join(reasons)
+    return filtered
 
 
 # ---------------------------------------------------------------------------
@@ -153,15 +187,15 @@ def filter_option_chain(
 
 def build_covered_call_table(
     ticker: str,
-    current_price: float,
+    current_price: float | None,
     calls_df: pd.DataFrame,
     expiry_date: date,
     today: date,
 ) -> pd.DataFrame:
     """Build a per-strike metrics DataFrame for a single expiry.
 
-    Uses mid-price (bid + ask) / 2 as the premium when both columns are
-    present; falls back to ``lastPrice`` otherwise.
+    Uses mid-price (bid + ask) / 2 as the per-share premium when both sides are
+    positive and finite. Falls back to ``lastPrice`` otherwise.
 
     Parameters
     ----------
@@ -179,46 +213,27 @@ def build_covered_call_table(
     Returns
     -------
     pd.DataFrame with columns:
-        ticker, expiry, strike, premium, days_to_expiry,
+        ticker, expiry, strike, premium (also premium_per_share), days_to_expiry,
         premium_yield_annual, downside_protection, break_even,
         if_called_return_annual
     """
-    if calls_df.empty:
-        return pd.DataFrame(
-            columns=[
-                "ticker",
-                "expiry",
-                "strike",
-                "premium",
-                "days_to_expiry",
-                "premium_yield_annual",
-                "downside_protection",
-                "break_even",
-                "if_called_return_annual",
-            ]
-        )
-
+    columns = [
+        "ticker", "expiry", "strike", "premium", "premium_per_share", "days_to_expiry",
+        "premium_yield_annual", "downside_protection", "break_even", "if_called_return_annual",
+    ]
     dte = (expiry_date - today).days
+    if current_price is None or not isfinite(current_price) or current_price <= 0 or dte <= 0:
+        empty = pd.DataFrame(columns=columns)
+        reason = "expired option chain" if dte <= 0 else "missing or invalid current_price"
+        empty.attrs["reason"] = f"not available: {reason}"
+        return empty
+
     rows: List[Dict[str, Any]] = []
-
-    for _, opt in calls_df.iterrows():
-        strike = float(opt["strike"])
-
-        if "bid" in calls_df.columns and "ask" in calls_df.columns:
-            bid = float(opt.get("bid", 0.0) or 0.0)
-            ask = float(opt.get("ask", 0.0) or 0.0)
-            if bid > 0 and ask > 0:
-                premium = (bid + ask) / 2.0
-            else:
-                premium = float(opt.get("lastPrice", 0.0) or 0.0)
-        else:
-            premium = float(opt.get("lastPrice", 0.0) or 0.0)
-
-        if dte <= 0 or current_price <= 0:
-            logger.warning(
-                "Skipping row: dte=%d current_price=%.2f", dte, current_price
-            )
+    premiums = _premium_per_share(calls_df)
+    for (_, opt), premium in zip(calls_df.iterrows(), premiums):
+        if pd.isna(premium):
             continue
+        strike = float(opt["strike"])
 
         rows.append(
             {
@@ -226,6 +241,7 @@ def build_covered_call_table(
                 "expiry": expiry_date,
                 "strike": strike,
                 "premium": premium,
+                "premium_per_share": premium,
                 "days_to_expiry": dte,
                 "premium_yield_annual": calculate_premium_yield_annual(
                     premium, current_price, dte
@@ -240,7 +256,11 @@ def build_covered_call_table(
             }
         )
 
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows, columns=columns)
+    result.attrs.update(calls_df.attrs)
+    if result.empty and not calls_df.empty:
+        result.attrs["reason"] = "not available: missing premium per share"
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -268,10 +288,10 @@ def analyse_covered_calls(
     min_days_to_expiry:
         Filter: drop expiries with fewer days than this threshold.
     min_premium:
-        Filter: drop option rows with premium below this value.
+        Minimum reported premium per share.
     max_delta:
         Filter: drop option rows where |delta| exceeds this value.
-        Silently ignored when the delta column is absent.
+        Rows without a delta are excluded when this limit is set.
 
     Returns
     -------
@@ -286,17 +306,19 @@ def analyse_covered_calls(
         return pd.DataFrame()
 
     all_tables: List[pd.DataFrame] = []
+    reasons = []
 
     for holding in holdings:
+        if not has_shares(holding.get("shares")):
+            reasons.append("not available: missing or nonpositive shares")
+            continue
         ticker_symbol: str = holding["ticker"]
-        fallback_price: float = float(holding.get("current_price", 0.0))
 
         try:
             yf_ticker = yf.Ticker(ticker_symbol)
             info = yf_ticker.info or {}
-            current_price = float(
-                info.get("regularMarketPrice") or fallback_price
-            )
+            price = info.get("regularMarketPrice") or holding.get("current_price")
+            current_price = float(price) if price is not None else None
             expiry_dates = tuple(yf_ticker.options)
         except Exception as exc:
             logger.warning(
@@ -341,9 +363,6 @@ def analyse_covered_calls(
                 max_delta=max_delta,
             )
 
-            if filtered.empty:
-                continue
-
             table = build_covered_call_table(
                 ticker=ticker_symbol,
                 current_price=current_price,
@@ -354,11 +373,14 @@ def analyse_covered_calls(
 
             if not table.empty:
                 all_tables.append(table)
+            if "reason" in table.attrs:
+                reasons.append(table.attrs["reason"])
 
-    if not all_tables:
-        return pd.DataFrame()
-
-    combined = pd.concat(all_tables, ignore_index=True)
-    return combined.sort_values("premium_yield_annual", ascending=False).reset_index(
-        drop=True
-    )
+    result = pd.DataFrame()
+    if all_tables:
+        result = pd.concat(all_tables, ignore_index=True).sort_values(
+            "premium_yield_annual", ascending=False, ignore_index=True
+        )
+    if reasons:
+        result.attrs["reason"] = ". ".join(dict.fromkeys(reasons))
+    return result

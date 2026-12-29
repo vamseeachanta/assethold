@@ -19,7 +19,7 @@ import pandas as pd
 _DISPLAY_COLUMNS = [
     "ticker", "sector", "pe", "pb", "ev_ebitda",
     "pe_pct", "pb_pct", "ev_ebitda_pct",
-    "score", "deep_value", "dividend_yield", "forward_eps",
+    "score", "deep_value", "score_reason", "dividend_yield", "forward_eps",
 ]
 
 _DEEP_VALUE_MARKER = " ** DEEP VALUE **"
