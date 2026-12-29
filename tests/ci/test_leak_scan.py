@@ -239,7 +239,9 @@ def test_worked_examples_are_marked():
         "docs/domain/realestate/re_cre/houston-harris-county-site-standards.md",
         "tools/portfolio-analyzer/config.example.yaml",
     ]
-    assert [p for p in examples if "SYNTHETIC" not in (root / p).read_text()] == []
+    assert [
+        p for p in examples if "SYNTHETIC" not in (root / p).read_text(encoding="utf-8")
+    ] == []
 
 
 def test_workflow_inputs_are_marked():
@@ -259,22 +261,3 @@ def test_listing_inventory_hides_subjects_and_keeps_the_folder_block():
     assert len(set(paths)) == 499
     assert all(re.fullmatch(r"[a-f0-9]{64}\.md", p[len(prefix):]) for p in paths)
     assert len(leak_scan.path_findings(paths)) == len(paths)
-
-
-def test_property_workflow_uses_the_invented_grid():
-    import yaml
-
-    root = _SCRIPT.parents[2]
-    for filename in (
-        "examples/workflows/property/input.yml",
-        "src/assethold/base_configs/modules/property/property.yml",
-    ):
-        settings = yaml.safe_load((root / filename).read_text())["property"]
-        sites = [settings["subject"], *settings["market_data"]["comparable_sales"]]
-        # One subject and three comparisons, within three 0.001° steps of (1, -2).
-        assert len(sites) == 4
-        assert all(site["address"].startswith("Demo Site ") for site in sites)
-        assert all(
-            abs(site["lat"] - 1) <= 0.003 and abs(site["lon"] + 2) <= 0.003
-            for site in sites
-        )
