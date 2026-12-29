@@ -27,20 +27,44 @@ class MultiFamily:
         return config
 
     @staticmethod
-    def _check_inputs(value, path="project"):
-        """Reject explicitly stale inputs and non-finite YAML numbers before arithmetic."""
-        if isinstance(value, dict):
+    def _check_inputs(value, path="project", *, scalar=False):
+        """Validate project records, numeric lists and finite real scalars in place.
+
+        Convert NumPy integers and floats before arithmetic and JSON output.
+        Nullable fields in a record are resolved by the model, never by
+        coercing a missing list element or a required number to zero.
+        """
+        if not scalar and isinstance(value, dict):
             if value.get("stale"):
                 raise ValueError(f"stale input at {path}")
             for key, item in value.items():
-                MultiFamily._check_inputs(item, f"{path}.{key}")
-        elif isinstance(value, list):
+                if item is None or (key == "stale" and item is False):
+                    continue
+                if key in ("Name", "Date", "Type", "name") and isinstance(item, str):
+                    continue
+                value[key] = MultiFamily._check_inputs(item, f"{path}.{key}")
+        elif not scalar and isinstance(value, list):
             for index, item in enumerate(value):
-                MultiFamily._check_inputs(item, f"{path}[{index}]")
-        elif isinstance(value, float) and not math.isfinite(value):
-            raise ValueError(f"non-finite input at {path}")
+                value[index] = MultiFamily._check_inputs(item, f"{path}[{index}]")
+        else:
+            # timedelta64 is an np.integer but its dtype kind is 'm'.
+            if isinstance(value, np.generic) and value.dtype.kind in "iuf":
+                value = float(value) if value.dtype.kind == "f" else int(value)
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f"{path} must be a finite real number")
+        return value
 
-    def add_missing_inputs(self, config, *, noi_growth_change=0):
+    def add_missing_inputs(self, config, *, noi_growth_change=0, base_price=None):
+        """Build raw projects for positive integer holds and a finite NOI shock.
+
+        A single stress case may reuse its positive unstressed purchase price.
+        Null price in the raw record means the entry cap values operating NOI.
+        """
+        noi_growth_change = self._check_inputs(noi_growth_change, "NOI growth percent", scalar=True)
+        if base_price is not None:
+            base_price = self._check_inputs(base_price, "base_price", scalar=True)
+            if len(config['projects']) != 1 or base_price <= 0:
+                raise ValueError("base_price requires one project and a positive price")
         for project in config['projects']:
             self._check_inputs(project)
             years = project['hold_years']
@@ -74,6 +98,13 @@ class MultiFamily:
         config = self.add_vacancy(config)
         config = self.add_property_management(config)
         config = self.add_NOI(config)
+        # Setting a derived price earlier would make add_NOI treat price and
+        # cap as fixed inputs, suppressing the operating expense shock.
+        if base_price is not None:
+            entry = config['projects'][0]['entry']
+            if entry.get('Purchase_Price') not in (None, base_price):
+                raise ValueError("base_price disagrees with Purchase_Price")
+            entry['Purchase_Price'] = base_price
         config = self.add_Purchase_Price(config)
         if noi_growth_change:
             for project in config['projects']:
@@ -358,20 +389,29 @@ class MultiFamily:
         return config
 
     def add_partnership_waterfall_structure(self, config):
-        for proj_num in range(0, len(config['projects'])):
-            project = config['projects'][proj_num]
-            equity = project['finance']['equity']
-            leveraged_cash_flow = project['cash_flow']['leveraged_cash_flow']
+        """Allocate finite purchase and annual cash over a positive integer hold.
 
-            if len(leveraged_cash_flow) != project['hold_years'] + 1:
+        Partner percentages are finite, with GP ownership strictly between
+        zero and 100. Tier amounts cover all years, sale cash only the last.
+        """
+        for project in config['projects']:
+            equity = self._check_inputs(project['finance']['equity'], "equity")
+            leveraged_cash_flow = self._check_inputs(
+                project['cash_flow']['leveraged_cash_flow'], "leveraged_cash_flow")
+            years = self._check_inputs(project['hold_years'], "hold_years")
+            if type(years) is not int or years < 1:
+                raise ValueError("hold_years must be a positive integer")
+            if not isinstance(leveraged_cash_flow, list) or len(leveraged_cash_flow) != years + 1:
                 raise ValueError("stale cash flow schedule for hold_years")
             gp = equity['general_partner']
             lp = equity['limited_partner']
-            gp_pct = gp['equity_percent']
+            gp_pct = self._check_inputs(
+                gp['equity_percent'], 'general_partner.equity_percent', scalar=True)
             if not 0 < gp_pct < 100 or lp.get('equity_percent') not in (None, 100 - gp_pct):
                 raise ValueError("positive partner equity percentages must sum to 100")
             lp['equity_percent'] = 100 - gp_pct
-            pref = equity['preferred_return_percent']
+            pref = self._check_inputs(
+                equity['preferred_return_percent'], 'preferred_return_percent', scalar=True)
             default = [dict(equity_percent_of_lp=100, preferred_return_percent=pref)]
             classes = default
             if 'share_classes' in lp:
@@ -394,6 +434,12 @@ class MultiFamily:
             tiers = None
             if 'waterfall_tiers' in equity:
                 tiers = self._validated_waterfall_tiers(equity['waterfall_tiers'], pref)
+                totals = [dict(tier, lp_amount=0.0, gp_amount=0.0) for tier in tiers]
+                equity['waterfall_tier_results'] = totals
+            else:
+                promote = self._check_inputs(
+                    equity['promotion_over_preferred_return_percent'],
+                    'promotion_over_preferred_return_percent', scalar=True)
             splits = []
             for year, cash in enumerate(leveraged_cash_flow[1:], 1):
                 for partner in (gp, lp):
@@ -406,10 +452,12 @@ class MultiFamily:
                 lp_share = residual * lp['equity_percent'] / 100
                 if tiers:
                     results = self._allocate_waterfall_tiers(tiers, lp['cash_flow'], lp_share)
-                    equity['waterfall_tier_results'] = results
+                    for total, band in zip(totals, results):
+                        total['lp_amount'] += band['lp_amount']
+                        total['gp_amount'] += band['gp_amount']
                     split = sum(item['lp_amount'] for item in results)
                 else:
-                    split = lp_share * (1 - equity['promotion_over_preferred_return_percent'] / 100)
+                    split = lp_share * (1 - promote / 100)
                 splits.append(round(split, 2))
                 lp['cash_flow'][-1] = round(lp['cash_flow'][-1] + splits[-1], 2)
                 gp['cash_flow'][-1] = round(cash - lp['cash_flow'][-1], 2)

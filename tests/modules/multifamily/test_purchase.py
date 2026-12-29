@@ -1,14 +1,23 @@
 """SYNTHETIC purchase, partnership and sensitivity regressions (#18, #32)."""
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
 from assethold.modules.multifamily import multifamily
 from assethold.modules.multifamily.multifamily_analysis import MultiFamily
-from assethold.modules.multifamily.multifamily_stress import run_stress_tests
+from assethold.modules.multifamily.multifamily_stress import (
+    _apply_percent_change,
+    calculate_project,
+    get_sensitivity_arrays,
+    run_one_way_sensitivity,
+    run_stress_tests,
+    stress_project,
+)
 
 EXAMPLE = Path(__file__).with_name("synthetic_tx_example.yaml")
 ROOT = EXAMPLE.parents[3]
@@ -113,6 +122,141 @@ def test_calculated_entry_noi(project):
     assert project["entry"]["acquisition_fee"]["amount"] == pytest.approx(237643.80)
 
 
+@pytest.mark.parametrize("growth", [None, 4])
+def test_expense_stress_holds_derived_price(project, growth):
+    project["entry"].update(Purchase_Price=None, Cap_Rate=5.95)
+    if growth is not None:
+        project["NOI"]["growth_rate"] = growth
+    key = "entry_Operating_Expenses"
+    project["sensitivity"] = {key: [0, 20]}
+    base = calculate_project(project)
+    stressed = calculate_project(project, {key: 20})
+    # 200 units at 5,075 per unit. Only expenses change after purchase.
+    assert stressed["NOI"]["amount"][0] == 1_188_219 - 200 * 5_075 * 0.20
+    expected = 1_188_219 / 0.0595
+    assert base["entry"]["Purchase_Price"] == pytest.approx(expected, abs=0.01)
+    assert stressed["entry"]["Purchase_Price"] == base["entry"]["Purchase_Price"]
+    assert stressed["finance"]["loan"]["ltv"] == base["finance"]["loan"]["ltv"]
+    assert stressed["cash_flow"]["irr"] < base["cash_flow"]["irr"]
+    for mode in ("grid", "one_way"):
+        first, last = stress_project(project, base, mode)["rows"]
+        assert first["irr"] == base["cash_flow"]["irr"]
+        assert last["irr"] == stressed["cash_flow"]["irr"]
+    assert project["entry"]["Purchase_Price"] is None
+
+
+def test_grid_values_the_purchase_only_once(project, monkeypatch):
+    project["entry"].update(Purchase_Price=None, Cap_Rate=5.95)
+    project["NOI"]["growth_rate"] = 4
+    project["sensitivity"] = {
+        "entry_Operating_Expenses": [0, 20],
+        "entry_NOI_growth_rate": [0, 50],
+    }
+    derive = MultiFamily.add_Purchase_Price
+    valuations = []
+
+    def record_valuation(model, config):
+        raw = config["projects"][0]
+        if raw["entry"]["Purchase_Price"] is None:
+            valuations.append(raw["NOI"]["amount"][0])
+        return derive(model, config)
+
+    monkeypatch.setattr(MultiFamily, "add_Purchase_Price", record_valuation)
+    rows = stress_project(project, calculate_project(project), "grid")["rows"]
+    assert valuations == [1_188_219]
+    # An extra 20% of 1,015,000 lowers entry NOI. 4% growth rises to 6%.
+    assert rows[-1]["noi_year_1"] == round((1_188_219 - 203_000) * 1.06, 2)
+
+
+def test_tier_totals_include_interim_surplus(project):
+    project["hold_years"] = 2
+    project["cash_flow"]["leveraged_cash_flow"] = [-100, 128, 20]
+    eq = project["finance"]["equity"]
+    eq["general_partner"]["equity_percent"] = 10
+    eq["waterfall_tiers"] = [
+        dict(irr_hurdle_percent=8, gp_promote_percent=20),
+        dict(irr_hurdle_percent=12, gp_promote_percent=30),
+    ]
+    MultiFamily().add_partnership_waterfall_structure({"projects": [project]})
+    first, last = eq["waterfall_tier_results"]
+    # Each year has 20 surplus. LP needs 90 * (12% - 8%) = 3.60
+    # to clear the first hurdle, using 3.60 / .80 = 4.50 in year one.
+    assert (first["lp_amount"], first["gp_amount"]) == pytest.approx((3.60, 0.90))
+    # The upper band splits 2 * 20 * .90 - 4.50 = 31.50 at 70/30.
+    assert (last["lp_amount"], last["gp_amount"]) == pytest.approx((22.05, 9.45))
+    assert eq["sale_cash_for_final_split"] == 20
+
+
+@pytest.mark.parametrize("bad", [
+    True, np.bool_(False), np.ma.masked, np.nan, None, np.timedelta64(1, "D"),
+    np.datetime64("2020-01-01"), datetime(2020, 1, 1), timedelta(days=1),
+    1 + 2j, np.complex64(1), "10%",
+])
+def test_invalid_numbers_are_refused_before_arithmetic(project, bad):
+    result = calculate_project(project, {"entry_Operating_Expenses": bad})
+    assert result.get("status") == "not available" and "percent" in result["reason"]
+    project["finance"]["loan"]["r"] = bad
+    result = calculate_project(project, {"finance_Loan_r": 10})
+    assert result.get("status") == "not available" and "loan" in result["reason"]
+    project["cash_flow"]["leveraged_cash_flow"] = [-100, bad] + [20] * 9
+    with pytest.raises(ValueError, match="leveraged_cash_flow"):
+        MultiFamily().add_partnership_waterfall_structure({"projects": [project]})
+
+
+def test_numpy_integers_are_usable_and_json_safe(project):
+    project["hold_years"] = np.int32(10)
+    project["finance"]["loan"]["Amount"] = np.int32(15_000_000)
+    project["sensitivity"] = {"entry_Operating_Expenses": [np.int32(10)]}
+    result = multifamily.analyze_projects({"projects": [project]})["projects"][0]
+    assert result["stress"]["rows"][0]["noi_year_1"] == 1_245_898 - 104_545
+    json.dumps(result, allow_nan=False)
+
+
+def test_raw_driver_and_percent_must_be_scalars(project):
+    project["finance"]["loan"]["r"] = np.bool_(True)
+    with pytest.raises(ValueError, match="loan"):
+        _apply_percent_change(project, "loan_rate", 10)
+    project["sensitivity"] = {"exit_cap_rate": [[]]}
+    with pytest.raises(ValueError, match="exit_cap_rate"):
+        get_sensitivity_arrays(project)
+
+
+def test_invalid_baseline_price_cannot_be_replaced_by_stressed_noi(project):
+    project["entry"].update(Purchase_Price=None, Cap_Rate=5.95)
+    base = calculate_project(project)
+    base["entry"]["Purchase_Price"] = None
+    result = stress_project(project, base)
+    assert result.get("status") == "not available"
+    assert "Purchase_Price" in result["reason"]
+
+
+def test_one_way_preserves_refusal_rows_for_unpriceable_purchase(project):
+    project["entry"]["Purchase_Price"] = None
+    project["sensitivity"] = {"entry_Operating_Expenses": [0, 20]}
+    rows = run_one_way_sensitivity(project)
+    assert [row["percent_change"] for row in rows] == [0, 20]
+    assert all("Cap_Rate" in row["reason"] for row in rows)
+
+
+@pytest.mark.parametrize("field", ["equity_percent", "preferred_return_percent"])
+def test_missing_partner_number_names_field(project, field):
+    eq = project["finance"]["equity"]
+    target = eq if field == "preferred_return_percent" else eq["general_partner"]
+    target[field] = None
+    assert field in calculate_project(project)["reason"]
+
+
+def test_malformed_sensitivity_and_missing_rents_stay_local(project):
+    missing_rents = dict(project, unit_mix=[{"number": 100}, {"number": 100}])
+    malformed = dict(project, sensitivity={"exit_cap_rate": 10})
+    config = {"projects": [missing_rents, malformed, project]}
+    results = multifamily.analyze_projects(config)
+    missing, invalid, valid = results["projects"]
+    assert "rent" in missing["reason"]
+    assert "exit_cap_rate" in invalid["reason"]
+    assert valid["stress"]["rows"]
+
+
 @pytest.mark.parametrize("mode", ["one_way", "grid"])
 def test_cap_stress_targets_noi_or_refuses(project, tmp_path, mode):
     project["entry"]["Cap_Rate"] = 6
@@ -181,8 +325,6 @@ def test_registered_purchase_example(tmp_path, monkeypatch):
 
 
 def test_operating_stress_changes_the_named_driver(project):
-    from assethold.modules.multifamily.multifamily_stress import run_one_way_sensitivity
-
     project["sensitivity"] = {"entry_Operating_Expenses": [10], "entry_NOI_growth_rate": [50]}
     expense, growth = run_one_way_sensitivity(project)
     # Next year's 1,015,000 * 1.03 expenses rise 10%, costing 104,545.

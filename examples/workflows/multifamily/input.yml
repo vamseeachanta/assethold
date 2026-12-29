@@ -14,6 +14,8 @@ multifamily:
       rent_growth_rate: 4
       expense_growth_rate: 3
       entry:
+        # A null price needs a positive Cap_Rate. The model values unstressed
+        # entry NOI once and keeps that price for the whole sensitivity run.
         Purchase_Price: 20000000
         Cap_Rate: null
         average_rent_per_unit: null
@@ -66,6 +68,9 @@ multifamily:
         cash_on_cash_return: []
         unleveraged_cash_flow: []
         leveraged_cash_flow: []
+      # Each list gives percent changes to one driver. The growth stress
+      # scales annual NOI growth. In results.json, noi_year_1 means NOI
+      # after one growth period. The first cash flow uses entry NOI.
       sensitivity:
         entry_Operating_Expenses: [0, 10]
         entry_NOI_growth_rate: [0, 50]
