@@ -16,10 +16,13 @@ When comps are unavailable, the fallback is the county tax assessment value.
 from __future__ import annotations
 
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from decimal import Decimal
+from types import EllipsisType
 from typing import List, Optional
 
 from assethold.property.property_model import Property
+from assethold.returns import amount
 
 
 class MarketDataError(Exception):
@@ -56,6 +59,49 @@ class MarketDataResult:
     median_price_per_sqft: Optional[float]
     data_source: str          # "comparable_sales" | "tax_assessment_fallback"
     county_supported: bool    # True if assessor integration is available
+
+
+def sale_medians(
+    sales: List[ComparableSale], supplied: dict | EllipsisType = ...,
+) -> tuple[Optional[float], Optional[float]]:
+    """Compute independent medians from a list of comparable sales.
+
+    Require finite positive prices and nonnegative whole square feet. Zero
+    area omits the rate. An empty list gives two missing medians. Optional
+    finite medians in the supplied dict must agree to the cent. Omit the
+    dict when no medians were supplied.
+    """
+    if not isinstance(sales, list) or not all(isinstance(s, ComparableSale) for s in sales):
+        raise ValueError("not available: invalid comparable_sales")
+    if supplied is ...:
+        supplied = {}
+    if not isinstance(supplied, dict):
+        raise ValueError("not available: invalid supplied medians")
+    prices = []
+    rates = []
+    for sale in sales:
+        value = amount(sale.sale_price, "sale_price")
+        area = amount(sale.building_sqft, "building_sqft")
+        if value <= 0:
+            raise ValueError("not available: invalid sale_price")
+        if area < 0 or not area.is_integer():
+            raise ValueError("not available: invalid building_sqft")
+        prices.append(Decimal(str(value)))
+        if area:
+            rates.append(value / area)
+    # Average the middle pair in decimal before passing the median to the screen.
+    price = float(statistics.median(prices)) if prices else None
+    rate = statistics.median(rates) if rates else None
+    medians = {"median_comp_price": price, "median_price_per_sqft": rate}
+    for name, actual in medians.items():
+        if name not in supplied:
+            continue
+        stated = amount(supplied[name], name)
+        if actual is None or round(stated, 2) != round(actual, 2):
+            raise ValueError(
+                f"not available: {name} disagrees with comparable_sales"
+            )
+    return price, rate
 
 
 class MarketDataProvider:
@@ -105,25 +151,8 @@ class MarketDataProvider:
             and self._is_supported_county(property_.county, property_.state)
         )
 
-        median_price: Optional[float] = None
-        median_psf: Optional[float] = None
-        source: str
-
-        if comps:
-            prices = [c.sale_price for c in comps]
-            median_price = statistics.median(prices)
-
-            psf_values = [
-                c.price_per_sqft
-                for c in comps
-                if c.price_per_sqft is not None
-            ]
-            if psf_values:
-                median_psf = statistics.median(psf_values)
-
-            source = "comparable_sales"
-        else:
-            source = "tax_assessment_fallback"
+        median_price, median_psf = sale_medians(comps)
+        source = "comparable_sales" if comps else "tax_assessment_fallback"
 
         return MarketDataResult(
             assessed_value=assessed,

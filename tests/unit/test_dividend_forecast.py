@@ -32,8 +32,10 @@ class TestGordonGrowthModel:
             growth_rate=0.03,
             required_return=0.08,
         )
-        assert result.fair_value == 0.0
-        assert result.forward_yield == 0.0
+        # 0 × (1 + g) = 0, so there is no dividend stream to value.
+        assert result.fair_value is None
+        assert "method does not apply" in result.reason
+        assert result.forward_yield is None
         assert result.forward_dividend == 0.0
 
     def test_growth_equals_return_raises(self):

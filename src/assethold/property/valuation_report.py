@@ -15,29 +15,8 @@ from typing import List
 
 from assethold.property.property_model import Property
 from assethold.property.spatial_factors import SpatialFactors
-from assethold.property.market_data import ComparableSale, MarketDataResult
-from assethold.property.valuation import ValuationResult
-
-
-_FACTOR_LABELS = {
-    "flood_zone": "Flood Zone",
-    "traffic": "Traffic Volume",
-    "school": "School Quality",
-    "transit": "Transit Access",
-    "park": "Park Proximity",
-    "commercial": "Commercial Proximity",
-}
-
-_DATA_SOURCE_NOTES = {
-    "comparable_sales": (
-        "Comparable sales data sourced from county records or third-party provider."
-    ),
-    "tax_assessment_fallback": (
-        "No comparable sales data available. Base value derived from county "
-        "tax assessment record. Automated comparable sales require a paid API "
-        "subscription (Zillow Zestimate API deprecated 2021; MLS data not public)."
-    ),
-}
+from assethold.property.market_data import MarketDataResult
+from assethold.property.valuation import CONFIDENCE_RULES, ValuationResult
 
 
 class ValuationReport:
@@ -122,6 +101,10 @@ class ValuationReport:
             f"- **Spatial Adjustment:** {v.spatial_adjustment_pct:+.1f}%",
             f"- **Confidence:** {v.confidence.title()}",
         ]
+        if v.as_of:
+            lines.append(f"- **Valuation date:** {v.as_of}")
+        if self._market.comparable_sales:
+            lines.extend(["", CONFIDENCE_RULES])
         return "\n".join(lines)
 
     def _spatial_factors_section(self) -> str:
@@ -169,18 +152,19 @@ class ValuationReport:
         ]
 
         for name, value, score in rows:
-            lines.append(f"| {name} | {value} | {score} |")
+            lines.append(f"| {name} (assumption) | {value} | {score} |")
 
         return "\n".join(lines)
 
     def _comparable_sales_section(self) -> str:
+        """Describe the completed valuation's sales or its assessment fallback."""
         comps = self._market.comparable_sales
         lines = ["## Comparable Sales", ""]
 
         if not comps:
             lines.append(
                 "_No comparable sales available. "
-                "See Data Sources section for limitations._"
+                "The base value is the county tax assessment._"
             )
             return "\n".join(lines)
 
@@ -214,25 +198,11 @@ class ValuationReport:
         return "\n".join(lines)
 
     def _data_sources_section(self) -> str:
-        note = _DATA_SOURCE_NOTES.get(
-            self._valuation.data_source,
-            self._valuation.data_source,
+        return (
+            "## Data Sources\n\n"
+            f"**Valuation Data Source:** {self._valuation.data_source}\n\n"
+            "Spatial factors are model assumptions."
         )
-        lines = [
-            "## Data Sources",
-            "",
-            f"**Valuation Data Source:** {self._valuation.data_source}",
-            "",
-            note,
-            "",
-            "**Spatial Data Sources:**",
-            "- Geocoding: OpenStreetMap Nominatim (https://nominatim.openstreetmap.org)",
-            "- Flood zone: FEMA National Flood Hazard Layer (NFHL) public API",
-            "- Traffic: State DOT Annual Average Daily Traffic (AADT) data",
-            "- School ratings: NCES school boundary data",
-            "- Proximity factors: OpenStreetMap Overpass API",
-        ]
-        return "\n".join(lines)
 
     def _disclaimer_section(self) -> str:
         return (

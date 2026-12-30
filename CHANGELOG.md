@@ -42,6 +42,7 @@ Changes merged since the repository was published on 25 Dec 2026 with code and a
 
 - Replaced measured land examples with synthetic geometry, stripped local paths from stock results and added leak checks for unmarked fixtures and inputs (#136).
 - portfolio: one Fidelity ledger preserves distinct fills, reinvestments, open lots and sweep cash, and combines account values for ticker weights and sector totals (part of #30).
+- Property and company screens now explain unavailable results, check sales and rent dates, and distinguish assumptions, per-share premiums and building counts (#32, #33).
 - Multifamily purchase analysis counts capital calls in returns and uses acquisition and renovation costs for loan-to-cost. Stress cases hold the purchase price fixed, including prices derived from entry NOI. Waterfall tier totals include interim and final distributions (#18, #32).
 - Correct opening drawdown, benchmark cash flows, net return rankings and dividend handling. Share return calculations and mark incomplete valuations unavailable (part of #30).
 - Performance, drawdown and `simulate_paths` require finite returns. When starting from prices, use `prices.pct_change(fill_method=None).iloc[1:]` to skip the undefined first return and preserve gaps for validation. Omit `prices` in `compute_allocation` to fetch quotes. Passing `None` explicitly now raises `ValueError` (#134).

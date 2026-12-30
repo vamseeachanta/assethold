@@ -11,8 +11,12 @@ from assethold.property.spatial_factors import (
     FloodZone,
     TrafficLevel,
 )
-from assethold.property.market_data import ComparableSale, MarketDataResult
-from assethold.property.valuation import ValuationResult
+from assethold.property.market_data import (
+    ComparableSale,
+    MarketDataProvider,
+    MarketDataResult,
+)
+from assethold.property.valuation import ValuationEngine, ValuationResult
 from assethold.property.valuation_report import ValuationReport
 
 
@@ -93,6 +97,23 @@ def sample_valuation_result():
 
 class TestValuationReport:
     """Tests for ValuationReport Markdown/text output."""
+
+    def test_default_provider_explains_assessment_fallback(
+        self, sample_property, sample_spatial_factors
+    ):
+        market = MarketDataProvider().get_market_data(sample_property)
+        result = ValuationEngine().estimate(
+            sample_property, sample_spatial_factors, market
+        )
+        report = ValuationReport(
+            sample_property, sample_spatial_factors, market, result
+        ).to_markdown()
+
+        assert result.base_value == sample_property.assessed_value
+        assert "No comparable sales" in report
+        assert "base value is the county tax assessment" in report
+        assert "See Data Sources" not in report
+        assert "High confidence requires" not in report
 
     def test_report_instantiates(
         self,

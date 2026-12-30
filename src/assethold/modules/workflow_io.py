@@ -99,7 +99,7 @@ def write_text(path: str, text: str) -> Path:
 
 
 # Screening verdict of a workflow run, written to its machine-readable summary (#75).
-SCREENING_STATUSES = ("PASS", "FLAG", "FAIL")
+SCREENING_STATUSES = ("PASS", "FLAG", "FAIL", "NO_VERDICT", "NOT_AVAILABLE")
 
 
 def write_summary(path: str, *, screening_status: str, details: dict) -> Path:

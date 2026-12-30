@@ -698,14 +698,16 @@ class TestDevelopmentProjection:
         cnts = [p.projected_building_count for p in projections]
         assert cnts[0] <= cnts[1] <= cnts[2]
 
-    def test_empty_history_yields_zero_count(self) -> None:
+    def test_empty_history_has_no_baseline(self) -> None:
         DevelopmentProjection = _import_projection()
         projections = DevelopmentProjection.from_history(
             historical_counts=[],
             base_year=2020,
             horizon_years=(5,),
         )
-        assert projections[0].projected_building_count == 0
+        # Without a base count there is no quantity to extrapolate.
+        assert projections[0].projected_building_count is None
+        assert "not available" in projections[0].basis
 
     def test_flat_history_gives_low_confidence(self) -> None:
         DevelopmentProjection = _import_projection()
@@ -716,3 +718,32 @@ class TestDevelopmentProjection:
             horizon_years=(5,),
         )
         assert projections[0].confidence == "low"
+
+
+def test_permit_units_do_not_count_as_buildings():
+    history = [{"year": 2025, "building_count": 10}, {"year": 2026, "building_count": 10}]
+    permit = {"units": 80, "expected_completion_year": 2027}
+
+    def project():
+        return _import_projection().from_history(history, 2026, (5,), permit_pipeline=[permit])[0]
+
+    # 80 dwellings do not establish a building count. With two buildings, 10 + 2 = 12.
+    unknown = project()
+    assert unknown.projected_building_count is None
+    assert unknown.to_dict()["projected_density_bldgs_per_sqkm"] is None
+    assert "not available" in unknown.basis and "building_count" in unknown.basis
+    permit["building_count"] = 2
+    assert project().projected_building_count == 12
+
+
+def test_kml_requires_coordinates():
+    change, timeline = _import_module()
+    events = timeline("SYNTHETIC", "SYNTHETIC")
+    for metadata in ({}, {"centroid": (0, 1)}):
+        events.add_change(change(date(2026, 1, 1), "construction", "SYNTHETIC", "low",
+                                 metadata=metadata))
+    # Two events, one known point. Latitude zero is valid. KML writes longitude first.
+    kml = _import_kml()().to_kml_string(events)
+    assert kml.count("<Point>") == 1
+    assert "1,0,0" in kml
+    assert "not available" in kml and "centroid" in kml

@@ -136,8 +136,16 @@ class KMLExporter:
         colour_el = ET.SubElement(icon_style, "color")
         colour_el.text = _CONFIDENCE_COLOURS.get(change.confidence, _DEFAULT_COLOUR)
 
-        lat = change.metadata.get("centroid", (0.0, 0.0))[0]
-        lon = change.metadata.get("centroid", (0.0, 0.0))[1]
+        try:
+            centroid = change.metadata.get("centroid")
+            if not isinstance(centroid, (list, tuple)):
+                raise ValueError
+            lat, lon = centroid
+            if not (-90 <= float(lat) <= 90 and -180 <= float(lon) <= 180):
+                raise ValueError
+        except (TypeError, ValueError):
+            desc_el.text += " Coordinates not available: missing or invalid centroid."
+            return
         point = ET.SubElement(pm, "Point")
         coords = ET.SubElement(point, "coordinates")
         coords.text = f"{lon},{lat},0"

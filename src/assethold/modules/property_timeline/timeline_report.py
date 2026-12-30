@@ -92,7 +92,7 @@ _TEMPLATE = """\
   {% for p in projections %}
   <tr>
     <td>{{ p.horizon_year }}</td>
-    <td>{{ p.projected_building_count }}</td>
+    <td>{{ p.projected_building_count if p.projected_building_count is not none else "not available" }}</td>
     <td class="{{ p.confidence }}">{{ p.confidence | upper }}</td>
     <td>{{ p.basis }}</td>
   </tr>
