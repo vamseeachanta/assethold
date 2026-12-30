@@ -174,12 +174,12 @@ class TestFundamentalsScorer:
         result = scorer.score(data)
         assert isinstance(result, float)
 
-    def test_score_all_missing_returns_zero(self):
+    def test_score_all_missing_is_unavailable(self):
         from assethold.fundamentals import FundamentalsScorer
         scorer = FundamentalsScorer()
         data = {"ticker": "Z", "pe": None, "pb": None, "ev_ebitda": None}
         result = scorer.score(data)
-        assert result == 0.0
+        assert result is None  # No ratios means no composite.
 
     def test_composite_weighted_correctly(self):
         from assethold.fundamentals import FundamentalsScorer, score_pe_ratio

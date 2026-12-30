@@ -128,3 +128,17 @@ class TestNNNvsModifiedGross:
     def test_invalid_inputs_raise(self, rent: float, pct: float) -> None:
         with pytest.raises(ValueError):
             compare_nnn_vs_modified_gross(rent, ExpenseEstimates(), pct)
+
+
+def test_future_lease_is_outside_rent_in_place():
+    as_of = date(2026, 1, 1)
+    current = LeaseInput("SYNTHETIC-1", as_of, 1, 100)
+    future = LeaseInput("SYNTHETIC-2", date(2030, 1, 1), 2, 900)
+    result = tenant_credit_summary([current, future], as_of)
+    # Only 100 is in place. Its share is 100/100 and 365 days remain.
+    assert result.total_annual_rent == 100
+    assert result.largest_tenant_share == 1
+    assert result.walt_years == pytest.approx(365 / 365.25)
+    assert result.expired_tenants == []
+    with pytest.raises(ValueError, match="not available.*no rent in place"):
+        tenant_credit_summary([future], as_of)

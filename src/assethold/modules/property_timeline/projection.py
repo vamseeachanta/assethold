@@ -49,10 +49,10 @@ class DevelopmentProjection:
     """
 
     horizon_year: int
-    projected_building_count: int
+    projected_building_count: Optional[int]
     confidence: str
     basis: str
-    projected_density_bldgs_per_sqkm: float = 0.0
+    projected_density_bldgs_per_sqkm: Optional[float] = None
     sources: List[str] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -60,8 +60,9 @@ class DevelopmentProjection:
         return {
             "horizon_year": self.horizon_year,
             "projected_building_count": self.projected_building_count,
-            "projected_density_bldgs_per_sqkm": round(
-                self.projected_density_bldgs_per_sqkm, 2
+            "projected_density_bldgs_per_sqkm": (
+                round(self.projected_density_bldgs_per_sqkm, 2)
+                if self.projected_density_bldgs_per_sqkm is not None else None
             ),
             "confidence": self.confidence,
             "basis": self.basis,
@@ -92,7 +93,7 @@ class DevelopmentProjection:
             horizon_years: Tuple of year offsets from base_year to project.
             aoi_area_sqkm: Area of the analysis zone in km².
             permit_pipeline: Optional list of approved-but-unbuilt permits,
-                each with ``building_count`` or ``units`` and optionally
+                each with an explicit ``building_count`` and optionally
                 ``expected_completion_year``.
             zoning_parcels: Optional list of undeveloped parcels zoned for
                 development, each with ``potential_units``.
@@ -101,7 +102,7 @@ class DevelopmentProjection:
             List of DevelopmentProjection sorted ascending by horizon_year.
         """
         base_count = _latest_building_count(historical_counts)
-        annual_rate = _annual_growth_rate(historical_counts)
+        annual_rate = _annual_growth_rate(historical_counts) if base_count is not None else None
 
         projections: List[DevelopmentProjection] = []
 
@@ -109,17 +110,26 @@ class DevelopmentProjection:
             target_year = base_year + offset
 
             permitted_delta = _sum_permitted(permit_pipeline, base_year, target_year)
+            if base_count is None or annual_rate is None or permitted_delta is None:
+                missing = "historical" if base_count is None else "permit"
+                projections.append(cls(
+                    horizon_year=target_year,
+                    projected_building_count=None,
+                    confidence="not available",
+                    basis=f"not available: missing {missing} building_count",
+                ))
+                continue
             zoning_delta = _sum_zoning(zoning_parcels, offset)
             extrapolated = int(round(base_count * ((1 + annual_rate) ** offset)))
 
             if permitted_delta > 0:
                 total = base_count + permitted_delta + zoning_delta
                 confidence = "high"
-                basis = (
-                    f"Approved permit pipeline (+{permitted_delta} units) "
-                    f"plus partial zoning realisation (+{zoning_delta} units)"
-                )
-                sources = ["permits", "zoning"]
+                basis = f"Approved permit pipeline (+{permitted_delta} buildings)"
+                sources = ["permits"]
+                if zoning_delta:
+                    basis += f" plus partial zoning realisation (+{zoning_delta} units)"
+                    sources.append("zoning")
             elif zoning_delta > 0:
                 total = base_count + zoning_delta
                 confidence = "medium"
@@ -165,11 +175,11 @@ class DevelopmentProjection:
 # ---------------------------------------------------------------------------
 
 
-def _latest_building_count(counts: List[Dict[str, Any]]) -> int:
+def _latest_building_count(counts: List[Dict[str, Any]]) -> Optional[int]:
     """Return the most recent building count from the time series."""
-    if not counts:
-        return 0
-    return int(sorted(counts, key=lambda c: c["year"])[-1].get("building_count", 0))
+    if not counts or any(row.get("building_count") is None for row in counts):
+        return None
+    return int(max(counts, key=lambda row: row["year"])["building_count"])
 
 
 def _annual_growth_rate(counts: List[Dict[str, Any]]) -> float:
@@ -204,17 +214,17 @@ def _sum_permitted(
     pipeline: Optional[List[Dict[str, Any]]],
     base_year: int,
     target_year: int,
-) -> int:
-    """Sum building units from permits expected to complete by target_year."""
+) -> Optional[int]:
+    """A dwelling count cannot establish the number of buildings."""
     if not pipeline:
         return 0
     total = 0
     for permit in pipeline:
         expected = permit.get("expected_completion_year", target_year)
         if expected <= target_year:
-            total += int(
-                permit.get("building_count", permit.get("units", 1))
-            )
+            if permit.get("building_count") is None:
+                return None
+            total += int(permit["building_count"])
     return total
 
 

@@ -243,14 +243,15 @@ class TestFilterOptionChain:
         )
         assert all(filtered["delta"].abs() <= 0.40)
 
-    def test_filter_ignores_delta_when_column_absent(self, sample_calls_no_delta_df):
+    def test_filter_requires_delta_when_limit_set(self, sample_calls_no_delta_df):
         filtered = filter_option_chain(
             calls_df=sample_calls_no_delta_df,
             days_to_expiry=60,
             max_delta=0.30,
         )
-        # No delta column → filter skipped, all rows returned
-        assert len(filtered) == len(sample_calls_no_delta_df)
+        # None of the three rows has a delta to compare with 0.30.
+        assert filtered.empty
+        assert "not available" in filtered.attrs["reason"]
 
     def test_combined_filters(self, sample_calls_df):
         filtered = filter_option_chain(
@@ -513,3 +514,111 @@ class TestAnalyseCoveredCalls:
         # mid price for first row: (6.30 + 6.70) / 2 = 6.50
         # (matches lastPrice in sample data, so we just check it's in the table)
         assert len(result) > 0
+
+
+@pytest.mark.parametrize("shares", [0, None])
+def test_uncovered_holding_has_no_rows(shares, sample_calls_df):
+    # Neither zero nor an unknown share count establishes coverage.
+    mock = MagicMock()
+    mock.info = {"regularMarketPrice": 100}
+    mock.options = (DAYS_45.isoformat(),)
+    mock.option_chain.return_value.calls = sample_calls_df
+    with patch("assethold.options.covered_call.yf.Ticker", return_value=mock):
+        result = analyse_covered_calls([{"ticker": "SYNTHETIC", "shares": shares}], today=TODAY)
+    assert result.empty
+    assert "not available" in result.attrs["reason"] and "shares" in result.attrs["reason"]
+
+
+def test_minimum_uses_displayed_premium_per_share():
+    # Midpoints (0.10 + 0.20)/2 = 0.15 and (0.90 + 1.10)/2 = 1.00.
+    # Only the second clears $1/share, regardless of the last trade.
+    chain = pd.DataFrame({"strike": [101, 102], "lastPrice": [2, 0.1],
+                          "bid": [0.1, 0.9], "ask": [0.2, 1.1]})
+    filtered = filter_option_chain(chain, 45, min_premium=1)
+    assert filtered.strike.tolist() == [102]
+    result = build_covered_call_table("SYNTHETIC", 100, filtered, DAYS_45, TODAY)
+    assert result.premium.tolist() == [1.0]
+    assert result.premium_per_share.tolist() == [1.0]
+
+
+# SYNTHETIC quotes. In binary floating point (0.67 + 0.69) / 2 is
+# 0.6799999999999999, (2.01 + 2.03) / 2 is 2.0199999999999996 and
+# (0.01 + 0.09) / 2 is just below 0.05; in decimal each sum is exactly
+# twice its floor (1.36 = 2 x 0.68, 4.04 = 2 x 2.02, 0.10 = 2 x 0.05).
+@pytest.mark.parametrize("bid, ask, floor", [
+    (0.67, 0.69, 0.68), (2.01, 2.03, 2.02), (0.01, 0.09, 0.05),
+])
+def test_midpoint_on_the_floor_is_kept(bid, ask, floor):
+    chain = pd.DataFrame({"strike": [105], "lastPrice": [9.0], "bid": [bid], "ask": [ask]})
+    assert len(filter_option_chain(chain, 30, 0, floor)) == 1
+
+
+def test_midpoint_a_cent_below_the_floor_is_dropped():
+    # (0.66 + 0.68) / 2 = 0.67, one cent below 0.68; last price 9.0 is ignored.
+    chain = pd.DataFrame({"strike": [105], "lastPrice": [9.0], "bid": [0.66], "ask": [0.68]})
+    assert filter_option_chain(chain, 30, 0, 0.68).empty
+
+
+def test_last_price_fallback_compares_directly():
+    # No bid: the last trade 0.68 is the premium, kept at 0.68, dropped at 0.69.
+    chain = pd.DataFrame({"strike": [105], "lastPrice": [0.68], "bid": [0.0], "ask": [0.70]})
+    assert len(filter_option_chain(chain, 30, 0, 0.68)) == 1
+    assert filter_option_chain(chain, 30, 0, 0.69).empty
+
+
+def test_numpy_integer_inputs_are_accepted():
+    chain = pd.DataFrame({"strike": [105], "lastPrice": [9.0], "bid": [0.67], "ask": [0.69]})
+    result = filter_option_chain(chain, np.int32(30), np.int32(0), np.float64(0.68), np.float32(1))
+    assert len(result) == 0 and "delta" in result.attrs["reason"]
+    assert len(filter_option_chain(chain, np.int64(30), min_premium=np.int32(0))) == 1
+
+
+@pytest.mark.parametrize("field", ["days_to_expiry", "min_days_to_expiry", "min_premium", "max_delta"])
+@pytest.mark.parametrize("bad", [
+    True, np.bool_(False), None, float("nan"), float("inf"), -1, 1 + 2j,
+    np.timedelta64(5, "D"), date(2026, 1, 1), "abc", "0.5", np.ma.masked,
+])
+def test_invalid_limits_are_refused(field, bad):
+    if bad is None and field == "max_delta":
+        pytest.skip("None means no delta limit")
+    if bad == -1 and field == "days_to_expiry":
+        pytest.skip("a negative DTE is an expired chain, tested above")
+    chain = pd.DataFrame({"strike": [105], "lastPrice": [9.0], "bid": [0.67], "ask": [0.69],
+                          "delta": [0.3]})
+    kwargs = {"days_to_expiry": 30, "min_days_to_expiry": 0, "min_premium": 0.0, "max_delta": 1.0}
+    kwargs[field] = bad
+    result = filter_option_chain(chain, **kwargs)
+    assert result.empty
+    assert result.attrs["reason"] == f"not available: invalid {field}"
+
+
+def test_fractional_day_counts_are_refused():
+    chain = pd.DataFrame({"strike": [105], "lastPrice": [9.0]})
+    assert "invalid days_to_expiry" in filter_option_chain(chain, 30.5).attrs["reason"]
+    assert "invalid min_days_to_expiry" in filter_option_chain(chain, 30, 2.5).attrs["reason"]
+
+
+@pytest.mark.parametrize("bad", [
+    True, np.bool_(True), 1 + 2j, np.timedelta64(5, "D"), date(2026, 1, 1),
+    "abc", None, float("inf"), np.ma.masked,
+])
+def test_refused_quote_cells_count_as_missing(bad):
+    chain = pd.DataFrame({"strike": [105], "lastPrice": pd.Series([bad], dtype=object),
+                          "bid": [0.0], "ask": [0.0]})
+    result = filter_option_chain(chain, 30)
+    assert result.empty
+    assert result.attrs["reason"] == "not available: missing premium per share"
+
+
+def test_numeric_text_and_missing_columns():
+    # " 0.68 " parses to 0.68 and stays on the floor; no quote columns at all
+    # leaves every premium missing.
+    chain = pd.DataFrame({"strike": [105], "lastPrice": pd.Series([" 0.68 "], dtype=object)})
+    assert len(filter_option_chain(chain, 30, 0, 0.68)) == 1
+    bare = filter_option_chain(pd.DataFrame({"strike": [105]}), 30)
+    assert bare.empty and "missing premium" in bare.attrs["reason"]
+
+
+def test_non_frame_chain_raises():
+    with pytest.raises(TypeError):
+        filter_option_chain([{"bid": 1}], 30)

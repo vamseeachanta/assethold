@@ -5,9 +5,11 @@ from pathlib import Path
 import pandas as pd
 
 from assethold.fundamentals import (
+    MISSING_RATIOS,
     FundamentalsReport,
     FundamentalsScorer,
     SectorPeerRanker,
+    has_ratios,
 )
 from assethold.modules.workflow_io import (
     current_input_file,
@@ -19,27 +21,20 @@ from assethold.modules.workflow_io import (
 )
 from assethold.modules.workflow_report import write_html_report
 
-# Ratios the composite score reads; a holding with none of them is not scored.
-SCORED_FIELDS = ("pe", "pb", "ev_ebitda")
-
-
-def _present(value: object) -> bool:
-    return value is not None and not pd.isna(value)
-
 
 def screen(ranked: list[dict]) -> tuple[str, dict]:
-    """Return the screening verdict and its details (plan in issue #29).
-
-    PASS with ``deep_value_count`` in the details; FLAG when no holding has
-    any of P/E, P/B or EV/EBITDA, so no holding is scored.
-    """
-    scored = sum(any(_present(row.get(f)) for f in SCORED_FIELDS) for row in ranked)
+    """Count only supported flags and disclose incomplete input."""
+    scored = [row for row in ranked if has_ratios(row)]
+    flags = [row["deep_value"] for row in scored if row.get("deep_value") is not None]
     details = {
         "holding_count": len(ranked),
-        "scored_count": scored,
-        "deep_value_count": sum(row.get("deep_value") is True for row in ranked),
+        "scored_count": len(scored),
+        "deep_value_count": sum(flags) if flags else None,
     }
-    return ("PASS" if scored else "FLAG"), details
+    if not scored or len(scored) != len(ranked):
+        details["reasons"] = [MISSING_RATIOS]
+        return "NOT_AVAILABLE", details
+    return "PASS", details
 
 
 class FundamentalsWorkflow:

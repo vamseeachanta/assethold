@@ -69,3 +69,30 @@ def test_router_flags_negative_growth_and_skips_report_without_input_file(tmp_pa
     assert json.loads(target.read_text(encoding="utf-8"))["screening_status"] == "FLAG"
     assert not (tmp_path / "out" / "report.html").exists()
     assert str(target) in out["outputs"]["dividend_forecast"]
+
+
+def test_nonpayer_has_no_gordon_valuation(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["dividend_forecast"]["current_dividend"] = 0
+    DividendForecastWorkflow().router(cfg)
+    # D1 = 0 × 1.05 = 0. Coverage would divide 4 by zero.
+    metrics = json.loads((tmp_path / "out/summary.json").read_text())
+    assert metrics["gordon_growth"]["fair_value"] is None
+    assert metrics["dividend_coverage"] is None
+    verdict = json.loads((tmp_path / "out/screening.json").read_text())
+    assert verdict["screening_status"] == "NOT_AVAILABLE"
+    assert "method does not apply" in verdict["details"]["reasons"][0]
+
+
+def test_missing_dividend_is_not_a_zero_dividend(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["dividend_forecast"].pop("current_dividend")
+    DividendForecastWorkflow().router(cfg)
+    # Without D0 the expression D0 × 1.05 has no numeric result.
+    metrics = json.loads((tmp_path / "out/summary.json").read_text())
+    assert metrics["gordon_growth"]["fair_value"] is None
+    assert metrics["forecast"] is None
+    verdict = json.loads((tmp_path / "out/screening.json").read_text())
+    assert verdict["screening_status"] == "NOT_AVAILABLE"
+    assert "not available" in verdict["details"]["reasons"][0]
+    assert "current_dividend" in verdict["details"]["reasons"][0]

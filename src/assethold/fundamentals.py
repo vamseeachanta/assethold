@@ -17,6 +17,7 @@ Main classes:
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Optional
 
 import pandas as pd
@@ -172,6 +173,18 @@ _PB_WEIGHT: float = 0.35
 _EV_WEIGHT: float = 0.30
 
 
+RATIOS = ("pe", "pb", "ev_ebitda")
+MISSING_RATIOS = "not available: no finite P/E, P/B or EV/EBITDA"
+
+
+def _finite(value: Optional[float]) -> Optional[float]:
+    return value if value is not None and pd.notna(value) and isfinite(value) else None
+
+
+def has_ratios(row: dict) -> bool:
+    return any(_finite(row.get(key)) is not None for key in RATIOS)
+
+
 class FundamentalsScorer:
     """Score and rank holdings by composite valuation attractiveness.
 
@@ -181,7 +194,7 @@ class FundamentalsScorer:
     Higher composite score → more attractive value.
     """
 
-    def score(self, ticker_data: dict) -> float:
+    def score(self, ticker_data: dict) -> Optional[float]:
         """Compute weighted composite score for a single holding dict.
 
         Args:
@@ -189,11 +202,13 @@ class FundamentalsScorer:
                          pe, pb, ev_ebitda.
 
         Returns:
-            Composite float score in range [0, 10].
+            Composite in [0, 10], or None without observed ratios.
         """
-        pe_score = score_pe_ratio(ticker_data.get("pe"))
-        pb_score = score_pb_ratio(ticker_data.get("pb"))
-        ev_score = score_ev_ebitda(ticker_data.get("ev_ebitda"))
+        if not has_ratios(ticker_data):
+            return None
+        pe_score = score_pe_ratio(_finite(ticker_data.get("pe")))
+        pb_score = score_pb_ratio(_finite(ticker_data.get("pb")))
+        ev_score = score_ev_ebitda(_finite(ticker_data.get("ev_ebitda")))
         return (
             pe_score * _PE_WEIGHT
             + pb_score * _PB_WEIGHT
@@ -217,8 +232,10 @@ class FundamentalsScorer:
         for holding in holdings:
             enriched = dict(holding)
             enriched["score"] = self.score(holding)
+            if enriched["score"] is None:
+                enriched["score_reason"] = MISSING_RATIOS
             scored.append(enriched)
-        scored.sort(key=lambda h: h["score"], reverse=True)
+        scored.sort(key=lambda h: (h["score"] is not None, h["score"]), reverse=True)
         return scored
 
     def fetch_and_rank(self, tickers: list[str]) -> pd.DataFrame:
@@ -324,15 +341,17 @@ class SectorPeerRanker:
         for sector, indices in sector_indices.items():
             group = [enriched[i] for i in indices]
 
-            for metric in ("pe", "pb", "ev_ebitda"):
-                values: list[Optional[float]] = [h.get(metric) for h in group]
+            for metric in RATIOS:
+                values: list[Optional[float]] = [_finite(h.get(metric)) for h in group]
                 for local_idx, global_idx in enumerate(indices):
                     pct = _percentile_rank_lower_is_better(values, local_idx)
                     enriched[global_idx][f"{metric}_pct"] = pct
 
             # Deep-value flag: based on composite score percentile
-            n_peers = len(indices)
-            score_values: list[Optional[float]] = [h.get("score") for h in group]
+            score_values = [
+                _finite(h.get("score")) if has_ratios(h) else None for h in group
+            ]
+            n_peers = sum(score is not None for score in score_values)
             for local_idx, global_idx in enumerate(indices):
                 if n_peers < _DEEP_VALUE_MIN_PEERS:
                     enriched[global_idx]["deep_value"] = None

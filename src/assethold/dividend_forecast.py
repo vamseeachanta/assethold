@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from math import isfinite
 
 # Nominal day-count length of each dividend cadence (period between ex-dates).
 # Used to classify an observed median gap and to step ex-dates forward.
@@ -36,15 +37,19 @@ _CADENCE_BANDS: list[tuple[float, float, str]] = [
 ]
 
 
+NO_DIVIDEND = "not available: Gordon method does not apply to zero dividends"
+
+
 @dataclass
 class GordonGrowthResult:
     """Result of the Gordon Growth Model valuation."""
 
-    fair_value: float
-    forward_yield: float
-    forward_dividend: float
+    fair_value: float | None
+    forward_yield: float | None
+    forward_dividend: float | None
     growth_rate: float
     required_return: float
+    reason: str | None = None
 
 
 @dataclass
@@ -58,7 +63,7 @@ class DividendForecastResult:
 
 
 def gordon_growth_model(
-    current_dividend: float,
+    current_dividend: float | None,
     growth_rate: float,
     required_return: float,
 ) -> GordonGrowthResult:
@@ -77,21 +82,23 @@ def gordon_growth_model(
     Raises:
         ValueError: If growth_rate >= required_return.
     """
+    if current_dividend is None or not isfinite(current_dividend):
+        return GordonGrowthResult(
+            fair_value=None, forward_yield=None, forward_dividend=None,
+            growth_rate=growth_rate, required_return=required_return,
+            reason="not available: missing current_dividend",
+        )
+    if current_dividend == 0.0:
+        return GordonGrowthResult(
+            fair_value=None, forward_yield=None, forward_dividend=0.0,
+            growth_rate=growth_rate, required_return=required_return, reason=NO_DIVIDEND,
+        )
     if growth_rate >= required_return:
         msg = (
             f"growth rate ({growth_rate:.4f}) must be less than "
             f"required return ({required_return:.4f})"
         )
         raise ValueError(msg)
-
-    if current_dividend == 0.0:
-        return GordonGrowthResult(
-            fair_value=0.0,
-            forward_yield=0.0,
-            forward_dividend=0.0,
-            growth_rate=growth_rate,
-            required_return=required_return,
-        )
 
     forward_dividend = current_dividend * (1.0 + growth_rate)
     fair_value = forward_dividend / (required_return - growth_rate)
@@ -136,6 +143,8 @@ def gordon_growth_value(
         >>> gordon_growth_value(2.0, 0.10, 0.05)
         40.0
     """
+    if forward_dividend == 0.0:
+        raise ValueError(NO_DIVIDEND)
     if required_return <= growth_rate:
         msg = (
             f"required return ({required_return:.4f}) must exceed "

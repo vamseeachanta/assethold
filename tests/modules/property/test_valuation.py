@@ -5,8 +5,11 @@ TDD: red → green → refactor
 
 NOTE: Output is an estimated range, NOT a certified appraisal.
 """
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+
+import numpy as np
 import pytest
-from unittest.mock import patch, MagicMock
 
 from assethold.property.valuation import (
     ValuationEngine,
@@ -22,6 +25,7 @@ from assethold.property.spatial_factors import (
 from assethold.property.market_data import (
     ComparableSale,
     MarketDataResult,
+    sale_medians,
 )
 
 
@@ -88,6 +92,83 @@ def market_data_no_comps():
     )
 
 
+INVALID_INPUTS = (
+    True, False, np.bool_(True), np.ma.masked, float("nan"), float("inf"), None,
+    timedelta(days=1), np.timedelta64(1, "D"), datetime(2025, 3, 1),
+    np.datetime64("2025-03-01"), 1 + 0j, np.complex128(1), "bad",
+)
+
+
+def test_estimate_checks_fallback_inputs_before_arithmetic(
+    sample_property, good_spatial_factors, market_data_no_comps
+):
+    estimate = ValuationEngine().estimate
+    for bad in INVALID_INPUTS:
+        with pytest.raises(ValuationError, match="as_of"):
+            estimate(sample_property, good_spatial_factors, market_data_no_comps, bad)
+        with pytest.raises(ValuationError, match="assessed_value"):
+            estimate(sample_property, good_spatial_factors,
+                     replace(market_data_no_comps, assessed_value=bad))
+        with pytest.raises(ValuationError, match="composite_score"):
+            scores = replace(good_spatial_factors, composite_score=bad)
+            estimate(sample_property, scores, market_data_no_comps)
+        with pytest.raises(ValuationError, match="property"):
+            estimate(bad, good_spatial_factors, market_data_no_comps)
+        with pytest.raises(ValuationError, match="spatial_factors"):
+            estimate(sample_property, bad, market_data_no_comps)
+        with pytest.raises(ValuationError, match="market_data"):
+            estimate(sample_property, good_spatial_factors, bad)
+
+
+def test_confidence_requires_valid_market_date_and_amounts(market_data_with_comps):
+    confidence = ValuationEngine()._determine_confidence
+    market = market_data_with_comps
+    snapshot = date(2025, 3, 31)
+    first, *rest = market.comparable_sales
+    for bad in INVALID_INPUTS:
+        with pytest.raises(ValuationError, match="median"):
+            confidence(market, snapshot, bad)
+        with pytest.raises(ValuationError, match="as_of"):
+            confidence(market, bad, 315000)
+        with pytest.raises(ValuationError, match="market_data"):
+            confidence(bad, snapshot, 315000)
+        for field in ("sale_price", "distance_m", "sale_date"):
+            sale = replace(first, **{field: bad})
+            with pytest.raises(ValuationError, match=field):
+                changed = replace(market, comparable_sales=[sale, *rest])
+                confidence(changed, snapshot, 315000)
+
+
+def test_sale_medians_refuses_invalid_inputs(market_data_with_comps):
+    sales = market_data_with_comps.comparable_sales
+    for bad in INVALID_INPUTS:
+        with pytest.raises(ValueError, match="supplied"):
+            sale_medians(sales, bad)
+        with pytest.raises(ValueError, match="comparable_sales"):
+            sale_medians(bad)
+        for field in ("sale_price", "building_sqft"):
+            with pytest.raises(ValueError, match=field):
+                sale_medians([replace(sales[0], **{field: bad})])
+        for field in ("median_comp_price", "median_price_per_sqft"):
+            with pytest.raises(ValueError, match=field):
+                sale_medians(sales, {field: bad})
+
+
+def test_even_median_does_not_overflow_numpy_integers(market_data_with_comps):
+    # Both middle prices are 1.5 billion. Their sum exceeds int32.
+    sale = replace(
+        market_data_with_comps.comparable_sales[0],
+        sale_price=np.int32(1_500_000_000), building_sqft=np.int32(2000),
+        distance_m=np.int32(1000),
+    )
+    sales = [sale] * 4
+    assert sale_medians(sales) == (1_500_000_000, 750_000)
+    assert ValuationEngine()._determine_confidence(
+        replace(market_data_with_comps, comparable_sales=sales),
+        date(2025, 3, 31), np.int32(1_500_000_000),
+    ) == "high"
+
+
 class TestValuationResult:
     """Tests for ValuationResult structure."""
 
@@ -142,6 +223,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert isinstance(result, ValuationResult)
 
@@ -153,6 +235,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         # Base value should be anchored near median comp price
         assert result.data_source == "comparable_sales"
@@ -194,6 +277,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=perfect_sf,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert result.spatial_adjustment_pct >= 0.0
 
@@ -221,6 +305,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=poor_sf,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert result.spatial_adjustment_pct <= 0.0
 
@@ -232,6 +317,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         range_width_pct = (
             (result.estimated_value_high - result.estimated_value_low)
@@ -248,6 +334,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert "flood_zone" in result.factor_scores
         assert "traffic" in result.factor_scores
@@ -261,6 +348,7 @@ class TestValuationEngine:
             property_=sample_property,
             spatial_factors=good_spatial_factors,
             market_data=market_data_with_comps,
+            as_of=date(2025, 3, 31),  # Oldest sale is 89 days before this snapshot.
         )
         assert result.disclaimer
         assert len(result.disclaimer) > 20

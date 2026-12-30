@@ -1,7 +1,7 @@
 """fundamentals writes a verdict to summary.json and a self-contained report.html (issue #29).
 
 Verdict from the plan on #29: PASS with ``deep_value_count`` in the details;
-FLAG when no holding is scored (no P/E, P/B or EV/EBITDA on any row).
+NOT_AVAILABLE when a row has no ratios.
 """
 
 import json
@@ -37,14 +37,17 @@ def test_screen_counts_scored_and_deep_value_holdings():
               {"pe": None, "pb": None, "ev_ebitda": None, "deep_value": None},
               {"pe": 20.0, "pb": 3.0, "ev_ebitda": 15.0, "deep_value": False}]
     status, details = screen(ranked)
-    assert status == "PASS"
-    assert details == {"holding_count": 3, "scored_count": 2, "deep_value_count": 1}
+    assert status == "NOT_AVAILABLE"
+    # Of three rows, two have ratios and one has a supported flag.
+    assert details["scored_count"] == 2 and details["deep_value_count"] == 1
+    assert "not available" in details["reasons"][0]
 
 
-def test_screen_flags_when_no_holding_is_scored():
+def test_screen_unavailable_when_no_holding_is_scored():
     status, details = screen([{"pe": None, "pb": None, "ev_ebitda": None, "deep_value": None}])
-    assert status == "FLAG"
+    assert status == "NOT_AVAILABLE"
     assert details["scored_count"] == 0
+    assert details["deep_value_count"] is None  # No supported classification.
 
 
 def test_router_writes_summary_and_report_with_an_input_file(tmp_path):
@@ -75,7 +78,19 @@ def test_router_honours_declared_paths_and_skips_report_without_input_file(tmp_p
 
 @pytest.mark.parametrize("rows", [[{"ticker": "SYN0", "sector": "Technology", "pe": None,
                                     "pb": None, "ev_ebitda": None}]])
-def test_router_flags_unscored_input(tmp_path, rows):
+def test_router_marks_unscored_input_unavailable(tmp_path, rows):
     FundamentalsWorkflow().router(_cfg(tmp_path, rows=rows))
     summary = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))
-    assert summary["screening_status"] == "FLAG"
+    assert summary["screening_status"] == "NOT_AVAILABLE"
+
+
+def test_missing_ratios_cannot_qualify_as_peers(tmp_path):
+    # Five blanks give no observations. Four scored plus one blank is still < 5.
+    blank = dict(ticker="SYNTHETIC", sector="Technology", pe=None, pb=None, ev_ebitda=None)
+    for rows in ([blank] * 5, [*ROWS[:4], blank]):
+        FundamentalsWorkflow().router(_cfg(tmp_path, rows))
+        ranked = pd.read_csv(tmp_path / "out/ranked.csv")
+        assert ranked["deep_value"].isna().all()
+        assert pd.isna(ranked.iloc[-1]["score"])
+        assert "not available" in ranked.iloc[-1]["score_reason"]
+        assert "not available" in (tmp_path / "out/report.txt").read_text()

@@ -204,6 +204,7 @@ def tenant_credit_summary(leases: List[LeaseInput], as_of: date) -> TenantCredit
 
     The credit profile is the caller's label; this function assigns no rating.
     A lease without one is grouped under ``"not stated"``. A lease whose
+    start date follows the reference date is excluded. A lease whose
     expiration date is on or before ``as_of`` carries no rent in place: it is
     listed in ``expired_tenants`` and left out of every total.
 
@@ -218,6 +219,8 @@ def tenant_credit_summary(leases: List[LeaseInput], as_of: date) -> TenantCredit
             raise ValueError(
                 f"annual_rent must be non-negative, got {lease.annual_rent} for {lease.tenant_name!r}"
             )
+        if lease.start_date > as_of:
+            continue
         remaining_days = (_lease_expiration_date(lease) - as_of).days
         if remaining_days <= 0:
             expired.append(lease.tenant_name)
@@ -226,7 +229,7 @@ def tenant_credit_summary(leases: List[LeaseInput], as_of: date) -> TenantCredit
 
     total = sum(lease.annual_rent for lease, _ in in_place)
     if total <= 0:
-        raise ValueError(f"no rent in place on {as_of.isoformat()}")
+        raise ValueError(f"not available: no rent in place on {as_of.isoformat()}")
 
     groups: dict[str, list[tuple[LeaseInput, float]]] = {}
     for lease, remaining in in_place:

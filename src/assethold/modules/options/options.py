@@ -16,16 +16,18 @@ from assethold.modules.workflow_report import write_html_report
 from assethold.options.covered_call import (
     build_covered_call_table,
     filter_option_chain,
+    has_shares,
 )
 
 
 def screen(table: pd.DataFrame) -> tuple[str, dict]:
     """Return the screening verdict and its details for an opportunity table.
 
-    FLAG when no covered-call opportunity passes the filters; otherwise PASS
-    (plan in issue #29). The count is the number of rows written to
-    ``opportunities_csv``.
+    With complete inputs, FLAG when no row clears the filters and PASS
+    otherwise. An incomplete screen has no reliable opportunity count.
     """
+    if "reason" in table.attrs:
+        return "NOT_AVAILABLE", {"opportunity_count": None, "reasons": [table.attrs["reason"]]}
     count = int(len(table))
     reasons = [] if count else ["no opportunities found"]
     return ("FLAG" if reasons else "PASS"), {"opportunity_count": count, "reasons": reasons}
@@ -46,13 +48,17 @@ class OptionsWorkflow:
         filtered = filter_option_chain(
             calls,
             days_to_expiry=days_to_expiry,
-            min_days_to_expiry=int(filters.get("min_days_to_expiry", 0)),
-            min_premium=float(filters.get("min_premium", 0.0)),
+            min_days_to_expiry=filters.get("min_days_to_expiry", 0),
+            min_premium=filters.get("min_premium_per_share", filters.get("min_premium", 0.0)),
             max_delta=filters.get("max_delta"),
         )
+        if not has_shares(settings.get("shares")):
+            filtered = filtered.iloc[:0].copy()
+            filtered.attrs["reason"] = "not available: missing or nonpositive shares"
+        price = settings.get("current_price")
         table = build_covered_call_table(
             ticker=str(settings["ticker"]),
-            current_price=float(settings["current_price"]),
+            current_price=float(price) if price is not None else None,
             calls_df=filtered,
             expiry_date=expiry,
             today=today,

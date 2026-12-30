@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+from math import isfinite
+from pathlib import Path
+
 import pandas as pd
 
 from assethold.dividend_forecast import (
+    NO_DIVIDEND,
     dividend_coverage,
     forecast_dividends,
     gordon_growth_model,
     payout_ratio,
     yield_on_cost,
 )
-from pathlib import Path
 
 from assethold.modules.workflow_io import (
     current_input_file,
@@ -22,13 +25,17 @@ from assethold.modules.workflow_io import (
 from assethold.modules.workflow_report import write_html_report
 
 
-def screen(current_dividend: float, dividends: list[float]) -> tuple[str, dict]:
+def screen(current_dividend: float | None, dividends: list[float]) -> tuple[str, dict]:
     """Return the screening verdict and its details for a dividend forecast.
 
     FLAG when any forecast dividend is below the one before it (year 1 is
     compared with ``current_dividend``), that is negative growth; otherwise
     PASS (plan on issue #29). Years are counted from 1.
     """
+    if current_dividend is None or not isfinite(current_dividend):
+        return "NOT_AVAILABLE", {"reasons": ["not available: missing current_dividend"]}
+    if current_dividend == 0:
+        return "NOT_AVAILABLE", {"reasons": [NO_DIVIDEND]}
     previous = [float(current_dividend), *map(float, dividends[:-1])]
     falling = [year for year, (before, value) in enumerate(zip(previous, dividends), start=1)
                if float(value) < before]
@@ -46,45 +53,40 @@ class DividendForecastWorkflow:
         settings = section(cfg, "dividend_forecast")
         outputs = settings["outputs"]
 
+        raw = settings.get("current_dividend")
+        current = float(raw) if raw is not None else None
         growth = gordon_growth_model(
-            current_dividend=float(settings["current_dividend"]),
+            current_dividend=current,
             growth_rate=float(settings["growth_rate"]),
             required_return=float(settings["required_return"]),
         )
-        forecast = forecast_dividends(
-            current_dividend=float(settings["current_dividend"]),
-            growth_rate=float(settings["growth_rate"]),
-            years=int(settings["years"]),
-        )
-        summary = {
+        summary: dict = {
             "gordon_growth": growth,
-            "forecast": forecast,
-            "yield_on_cost": yield_on_cost(
-                float(settings["current_dividend"]),
-                float(settings["purchase_price"]),
-            ),
-            "payout_ratio": payout_ratio(
-                float(settings["current_dividend"]),
-                float(settings["earnings_per_share"]),
-            ),
-            "dividend_coverage": dividend_coverage(
-                float(settings["earnings_per_share"]),
-                float(settings["current_dividend"]),
-            ),
+            "forecast": None,
+            "yield_on_cost": None,
+            "payout_ratio": None,
+            "dividend_coverage": None,
         }
+        forecast_table = pd.DataFrame(columns=["year", "dividend"])
+        if current is not None and isfinite(current):
+            forecast = forecast_dividends(current, growth.growth_rate, int(settings["years"]))
+            earnings = float(settings["earnings_per_share"])
+            summary.update({
+                "forecast": forecast,
+                "yield_on_cost": yield_on_cost(current, float(settings["purchase_price"])),
+                "payout_ratio": payout_ratio(current, earnings),
+                "dividend_coverage": dividend_coverage(earnings, current) if current else None,
+            })
+            forecast_table = pd.DataFrame({
+                "year": range(1, forecast.years + 1), "dividend": forecast.dividends,
+            })
 
         forecast_file = output_path(outputs["forecast_csv"])
-        forecast_table = pd.DataFrame(
-            {
-                "year": range(1, forecast.years + 1),
-                "dividend": forecast.dividends,
-            }
-        )
         forecast_table.to_csv(forecast_file, index=False, lineterminator="\n")
         summary_file = write_json(outputs["summary_json"], summary)
 
         # The metrics keep summary.json; the verdict goes to its own file (#29).
-        status, details = screen(float(settings["current_dividend"]), forecast.dividends)
+        status, details = screen(current, forecast_table["dividend"].tolist())
         out_dir = Path(outputs["forecast_csv"]).parent
         screening_path = outputs.get("screening_json") or str(out_dir / "screening.json")
         screening_file = write_summary(screening_path, screening_status=status, details=details)
