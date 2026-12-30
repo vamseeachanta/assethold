@@ -300,3 +300,38 @@ def test_invalid_projection_and_payment_inputs(spec):
             record[key] = None
             assert keep_or_sell(spec)["rows"][0]["base"] is None
         record[key] = original
+
+
+def test_exact_zero_proceeds_with_float_noise(spec):
+    # Exact: 1,456,000 x 0.999 = 1,454,544; tax (1,454,544 - 599,000) x 15%
+    # = 128,331.60; proceeds 1,454,544 - 1,326,212.40 - 128,331.60 = 0.
+    building = spec["holdings"][3]
+    building.update(value=1456000, selling_cost=.001, tax_basis=599000, depreciation_taken=0,
+                    yearly_depreciation=0, gain_tax=.15, debt=1326212.40, loan_rate=.05,
+                    loan_payment=66311)
+    spec["holdings"][3]["base"]["income"] = 220000
+    spec["holdings"][3]["bad"]["income"] = 190000
+    result = keep_or_sell(spec)
+    assert not result["ranked"]
+    for key in ("base", "bad"):
+        case = result["rows"][3][key]
+        assert case["sold_today"] == 0
+        assert "zero or negative" in case["reason"]
+        assert case["real_return"] is case["yearly_return"] is None
+
+
+@pytest.mark.parametrize("update,match", [
+    (dict(tax_basis=99999999999.00, depreciation_taken=99999999999.01, yearly_depreciation=0,
+          debt=0, loan_rate=0, loan_payment=0), "exceeds the tax basis"),
+    (dict(tax_basis=99999999999.00, depreciation_taken=0, yearly_depreciation=9999999999.901,
+          debt=0, loan_rate=0, loan_payment=0), "exceeds the tax basis"),
+    (dict(tax_basis=2e12, debt=999999999990.0, loan_rate=.1, loan_payment=99999999998.99),
+     "cover interest"),
+])
+@pytest.mark.parametrize("value", [3e11, 3e12])
+def test_one_cent_refused_just_below_100_billion(spec, update, match, value):
+    building = spec["holdings"][3]
+    spec["holdings"] = [building]
+    building.update(value=value, **update)
+    with pytest.raises(ValueError, match=match):
+        keep_or_sell(spec)

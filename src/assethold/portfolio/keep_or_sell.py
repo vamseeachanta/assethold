@@ -11,9 +11,9 @@ from assethold.modules.asset_value.projection import building_block_real_return
 from assethold.portfolio.holding_review import check_currency, evidence_is_current
 
 # Allow floating-point noise at the interest and tax-basis limits only. The allowance
-# grows with the amount (about 450 float steps), so one cent is still caught below
-# 100 billion currency units: 1e-13 x 1e11 = 0.01.
-MONEY_REL_TOLERANCE = 1e-13
+# grows with the amount (about 225 float steps), so one cent is still caught below
+# 100 billion currency units: 5e-14 x 1e11 = 0.005, half a cent.
+MONEY_REL_TOLERANCE = 5e-14
 MONEY_ABS_TOLERANCE = 1e-9
 CASES = ("base", "bad")
 NOTICE = "A calculation from your own inputs, not investment or tax advice."
@@ -195,6 +195,9 @@ def _calculate(h, case, years, growth, inflation, other):
     today = _sale(h, h["value"], debt, taken)
     if h["kind"] == "deposit":
         today -= h["value"] * h["penalty_today"]
+    # Proceeds within rounding noise of zero are zero, so no return is reported.
+    if abs(today) <= max(MONEY_ABS_TOLERANCE, MONEY_REL_TOLERANCE * h["value"]):
+        today = 0.0
     cash = []
     for year in range(years):
         income = case["income"] * (1 + case["income_growth"]) ** year
