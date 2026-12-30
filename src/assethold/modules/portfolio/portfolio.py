@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from assethold.modules.portfolio.keep_or_sell_report import write_comparison
 from assethold.modules.workflow_io import (
     current_input_file,
     output_path,
@@ -140,7 +141,9 @@ class PortfolioWorkflow:
 
     def router(self, cfg: dict) -> dict:
         settings = section(cfg, "portfolio")
-        outputs = settings["outputs"]
+        outputs = section(settings, "outputs")
+        if "keep_or_sell" in settings:
+            return write_comparison(cfg, section(settings, "keep_or_sell"), outputs)
 
         try:
             positions_table, allocation_table, status, details = _evaluate(settings)

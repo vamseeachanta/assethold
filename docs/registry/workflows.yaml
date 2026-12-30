@@ -86,6 +86,16 @@ workflows:
       - examples/workflows/factor-model/outputs/summary.json
     test: uv run python -m assethold examples/workflows/factor-model/input.yml
     runtime: uv-python
+  - id: keep-or-sell-offline
+    basename: portfolio
+    input: examples/workflows/keep-or-sell/input.yml
+    outputs:
+      - examples/workflows/keep-or-sell/outputs/summary.json
+      - examples/workflows/keep-or-sell/outputs/report.html
+    result:
+      kind: files
+    test: uv run python -m assethold examples/workflows/keep-or-sell/input.yml
+    runtime: uv-python
   - id: multifamily-offline
     basename: multifamily
     input: examples/workflows/multifamily/input.yml

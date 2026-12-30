@@ -60,7 +60,7 @@ def registry_path() -> Path:
 
 
 def load_registry() -> dict:
-    with open(registry_path()) as fh:
+    with open(registry_path(), encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
@@ -93,15 +93,19 @@ def build_cfg(row: dict, params: dict | None) -> dict:
     """Build the run cfg from a registry row + caller params.
 
     Starts from the row's ``basename`` + its loaded example ``input``, then
-    deep-merges caller ``params`` (params win).
+    deep-merges caller ``params`` (params win). A keep-or-sell comparison
+    replaces the example as a unit, so no omitted assumption is inherited.
     """
     cfg: dict = {"basename": row["basename"]}
     input_rel = row.get("input")
     if input_rel:
-        with open(resolve_example_path(input_rel)) as fh:
+        with open(resolve_example_path(input_rel), encoding="utf-8") as fh:
             example_cfg = yaml.safe_load(fh) or {}
         cfg = update_deep_dictionary(cfg, example_cfg)
     if params:
+        if "keep_or_sell" in cfg.get("portfolio", {}):
+            cfg["portfolio"]["keep_or_sell"] = {}
+            cfg["Analysis"].pop("data_as_of", None)
         cfg = update_deep_dictionary(cfg, copy.deepcopy(params))
     return cfg
 
