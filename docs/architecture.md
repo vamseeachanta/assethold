@@ -127,6 +127,7 @@ config/daily_strategy.yaml     ← Portfolio targets, ticker modes, thresholds
 | modules/gis/ | ~800 | Partial (imagery deferred) | 5 tests |
 | modules/multifamily/ | 901 | Working | No |
 | modules/net_lease/ | 316 | Working | No |
+| modules/site_development/ | 219 | Working | Yes |
 | modules/fixed_interest/ | 165 | Complete | Yes |
 | options/covered_call.py | 364 | Partial | No |
 

@@ -1,0 +1,34 @@
+{
+  "synthetic": true,
+  "note": "SYNTHETIC. An invented two-shop project; no real site, price or date.",
+  "model": {
+    "project": "Example Plaza",
+    "anchor": {"line": 1, "week_ending": "2030-01-06"},
+    "tasks": [
+      {"id": "pad", "name": "Building pad", "start": 0, "finish": 2, "links": []},
+      {"id": "slab", "name": "Slab", "start": 2, "finish": 4, "links": [["pad", "FS", 0]]},
+      {"id": "frame", "name": "Frame", "start": 5, "finish": 8, "links": [["slab", "FS", 1]]},
+      {"id": "roof", "name": "Roof", "start": 8, "finish": 10, "links": [["frame", "FS", 0]]},
+      {"id": "glass", "name": "Shop windows", "start": 8, "finish": 9, "links": [["frame", "FS", 0]]},
+      {"id": "walls", "name": "Outside walls", "start": 10, "finish": 13, "links": [["roof", "FS", 0], ["glass", "FS", 0]]},
+      {"id": "paving", "name": "Paving", "start": 11, "finish": 14, "links": [["walls", "SS", 1]]},
+      {"id": "checks", "name": "Inspections", "start": 14, "finish": 15, "links": [["walls", "FS", 0], ["paving", "FS", 0]]}
+    ],
+    "milestones": [["Frame up", 8, "frame", "finish"], ["Open", 15, "checks", "finish"]]
+  },
+  "assumptions": [
+    {"what": "Roof with one week for rain", "tasks": ["roof"], "weeks": 3},
+    {"what": "Frame on site", "ready": "2030-02-08", "holds": {"frame": 0}},
+    {"what": "Power on, two weeks of testing before the end", "ready": "2030-03-29", "holds_finish": {"checks": 2}}
+  ],
+  "options": [
+    {"id": "early_walls", "effort": 1, "change": {"lag": {"roof>walls": -1}}},
+    {"id": "second_paving_crew", "effort": 3, "change": {"weeks": {"paving": 2}}},
+    {"id": "saturdays_on_frame", "effort": 2, "change": {"weeks": {"frame": 2.5}}}
+  ],
+  "finance": {
+    "area_sf": 10000, "anchor_sf": 2000, "anchor_rent": 100000, "rent_sf": 30, "vacancy": 0.1, "owner_cost": 0.05,
+    "land": 500000, "hard_sf": 150, "soft": 0.2, "contingency": 0.05, "ti_sf": 20,
+    "ltc": 0.6, "rate": 0.08, "build_months": 8, "lease_months": 4, "cap": 0.07, "site_cost_week": 3000
+  }
+}

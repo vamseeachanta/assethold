@@ -50,6 +50,7 @@ nav:
       - signals: api/signals.md
       - portfolio: api/portfolio.md
       - net_lease: api/net_lease.md
+      - site_development: api/site_development.md
       - survey_measure: api/survey_measure.md
       - land_development: api/land_development.md
   - Guides:

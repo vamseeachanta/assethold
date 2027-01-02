@@ -13,6 +13,7 @@ Changes merged since the repository was published on 25 Dec 2026 with code and a
 
 ### Added
 
+- site_development: dated schedule, delay and recovery search, and development finance for small building projects, with an invented example
 - daily_strategy: replay supplied prices offline, describe recent price levels, report missing inputs and check position weights separately (#1, #36)
 - asset_classes: `annual_rate` income kind and the `us_equities_shiller` spec entry, built from Shiller's P, D and CPI (part of #43)
 - asset_classes: equity total-return index from a price and an annual dividend rate, matching Shiller's column J (part of #43)
